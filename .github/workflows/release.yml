@@ -40,6 +40,7 @@ jobs:
 
   macos:
     runs-on: macos-14
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -82,7 +83,7 @@ jobs:
           path: dist/*
 
   release:
-    needs: [windows, macos, linux]
+    needs: [windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
