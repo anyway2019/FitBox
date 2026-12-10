@@ -1,0 +1,19 @@
+[package]
+name = "fitbox-app"
+description = "FitBox desktop application (GPUI Kit)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "fitbox"
+path = "src/main.rs"
+
+[dependencies]
+fitbox-core = { path = "../fitbox-core" }
+chrono.workspace = true
+gpui-kit = "0.13"
+# Same major version as the GPUI runtime, whose RenderImage stores BGRA frames.
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.18"

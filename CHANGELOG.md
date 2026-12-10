@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to FitBox are documented here.
+
+## [0.1.0] - 2026-12-11
+
+### Added
+
+- Rust + GPUI Kit native desktop rewrite of the original React FIT viewer.
+- Full FIT parsing with records, laps, sessions, device metadata, and raw messages.
+- Interactive synced time-series charts with crosshair, drag zoom, and reset.
+- Training metrics including NP, IF, TSS, power zones, heart-rate zones, grade, and best efforts.
+- Activity overview with map, summary metrics, and timeline charts.
+- Lap, zone, best-effort, and raw-message tables.
+- Public keyless map providers: AMap primary with OpenStreetMap fallback.
+- Adaptive dark desktop layout inspired by professional analysis and editing tools.
+
+### Fixed
+
+- Removed the invalid Carto tile dependency and cached `API KEY REQUIRED` responses.
+- Fixed map tile loading by rendering raster tiles as image layers beneath the route canvas.
+- Prevented heart-rate and temperature metrics from overflowing the overview panel.
+- Replaced zone lists with horizontal zone distribution bars.
+
+[0.1.0]: https://github.com/anyway2019/FitBox/releases/tag/v0.1.0

@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/fitbox-core", "crates/fitbox-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/anyway2019/FitBox"
+
+[workspace.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+fitparser = "0.12"
+thiserror = "2"
+
+# The chart and map canvases walk tens of thousands of samples per frame.
+# Optimising the GPUI runtime in dev keeps panning and hover responsive while
+# leaving the rest of the workspace in a fast-compiling debug profile.
+[profile.dev.package.gpui-pre]
+opt-level = 2
+[profile.dev.package.gpui-pre-platform]
+opt-level = 2
+[profile.dev.package.gpui-pre-wgpu]
+opt-level = 2

@@ -1,4 +1,9 @@
 node_modules
-*.lock
 package-lock.json
 dist
+target/
+build-errors.log
+test-output.log
+release-build.log
+map-tile.png
+!Cargo.lock

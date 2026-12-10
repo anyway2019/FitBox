@@ -1,0 +1,16 @@
+[package]
+name = "fitbox-core"
+description = "FIT activity parsing and training metrics for FitBox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chrono.workspace = true
+fitparser.workspace = true
+thiserror.workspace = true
+ureq = "3"
+
+[dev-dependencies]
+chrono = { version = "0.4", features = ["std", "clock"] }

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=FitBox
+Comment=Analyze and visualize FIT activities
+Exec=fitbox
+Terminal=false
+Categories=Utility;Sports;
