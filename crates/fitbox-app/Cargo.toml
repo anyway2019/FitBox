@@ -17,3 +17,6 @@ gpui-kit = "0.13"
 # Same major version as the GPUI runtime, whose RenderImage stores BGRA frames.
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.18"
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"

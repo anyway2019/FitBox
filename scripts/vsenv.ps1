@@ -50,7 +50,9 @@ if ((Test-Path $sdkIncludeRoot) -and (Test-Path $sdkLibRoot)) {
             (Join-Path $sdkLibRoot 'um\x64'),
             (Join-Path $sdkLibRoot 'ucrt\x64')
         ) | Where-Object { Test-Path $_ }
-        $env:PATH = (Join-Path $WinsdkRoot "sdk\c\bin\$($sdkVer.Name)\x64") + ';' + $env:PATH
+        $rcBin = Join-Path $WinsdkRoot "sdk\c\bin\$($sdkVer.Name)\x64"
+        $env:PATH = $rcBin + ';' + $env:PATH
+        $env:FITBOX_RC_PATH = Join-Path $rcBin 'rc.exe'
         $env:INCLUDE = ($inc -join ';') + ';' + $env:INCLUDE
         $env:LIB = ($lib -join ';') + ';' + $env:LIB
         # gpui-pre-d3d11 compiles its shaders with fxc.exe and only looks for it

@@ -10,6 +10,7 @@ All notable changes to FitBox are documented here.
 - GitHub Actions signing through `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` secrets.
 - AE-style project panel with the selected activity summary, a scrollable file list, and add/drag import controls.
 - Vertically resizable overview splitter with adaptive map, overview, and timeline panels.
+- Branded FitBox application icon embedded in Windows executables and platform packages.
 ## [0.1.1] - 2026-12-12
 
 ### Fixed

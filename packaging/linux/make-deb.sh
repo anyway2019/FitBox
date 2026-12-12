@@ -7,10 +7,11 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PKG="$ROOT/dist/FitBox_${VERSION}_${ARCH}"
 
 rm -rf "$PKG"
-mkdir -p "$PKG/DEBIAN" "$PKG/usr/bin" "$PKG/usr/share/applications"
+mkdir -p "$PKG/DEBIAN" "$PKG/usr/bin" "$PKG/usr/share/applications" "$PKG/usr/share/icons/hicolor/256x256/apps"
 cp "$ROOT/target/release/fitbox" "$PKG/usr/bin/fitbox"
 chmod +x "$PKG/usr/bin/fitbox"
 cp "$ROOT/packaging/linux/fitbox.desktop" "$PKG/usr/share/applications/fitbox.desktop"
+cp "$ROOT/assets/icons/fitbox-icon.png" "$PKG/usr/share/icons/hicolor/256x256/apps/fitbox.png"
 
 cat > "$PKG/DEBIAN/control" <<EOF
 Package: fitbox

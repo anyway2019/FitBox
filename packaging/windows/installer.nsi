@@ -6,6 +6,8 @@ Unicode True
 !endif
 
 Name "FitBox"
+Icon "..\..\assets\icons\fitbox.ico"
+UninstallIcon "..\..\assets\icons\fitbox.ico"
 OutFile "..\..\dist\FitBox-${VERSION}-windows-x86_64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\FitBox"
 InstallDirRegKey HKCU "Software\FitBox" "InstallDir"
@@ -13,6 +15,8 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "..\..\assets\icons\fitbox.ico"
+!define MUI_UNICON "..\..\assets\icons\fitbox.ico"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
