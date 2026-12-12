@@ -2,6 +2,12 @@
 
 All notable changes to FitBox are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Authenticode signing steps for the Windows application and NSIS installer.
+- GitHub Actions signing through `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` secrets.
 ## [0.1.1] - 2026-12-12
 
 ### Fixed

@@ -6,4 +6,7 @@ build-errors.log
 test-output.log
 release-build.log
 map-tile.png
+*.pfx
+*.p12
+.signing/
 !Cargo.lock

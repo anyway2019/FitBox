@@ -18,6 +18,12 @@ jobs:
         run: cargo build --release -p fitbox-app
       - name: Install NSIS
         run: choco install nsis -y --no-progress
+      - name: Sign application
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: .\packaging\windows\sign.ps1 target\release\fitbox.exe
       - name: Package Windows
         shell: pwsh
         run: |
@@ -33,6 +39,12 @@ jobs:
           }
           Compress-Archive -Path target/release/fitbox.exe -DestinationPath "dist/FitBox-$version-windows-x86_64-portable.zip"
           Remove-Item packaging/windows/fitbox.exe
+      - name: Sign installer
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: .\packaging\windows\sign.ps1 "dist\FitBox-$($env:GITHUB_REF_NAME.TrimStart('v'))-windows-x86_64-setup.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-packages

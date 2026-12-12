@@ -65,6 +65,25 @@ The primary raster provider is AMap's public keyless endpoint. When unavailable,
 
 Mapbox is intentionally not configured by default because it requires an access token.
 
+
+## Windows code signing
+
+Windows SmartScreen verifies Authenticode signatures and publisher reputation. A self-signed certificate is not sufficient for public downloads; use a trusted OV or EV code-signing certificate.
+
+The release workflow signs both `fitbox.exe` and the NSIS installer when these repository secrets are configured:
+
+- `WINDOWS_CERTIFICATE`: the PFX file encoded as one Base64 string
+- `WINDOWS_CERTIFICATE_PASSWORD`: the PFX export password
+
+Create the Base64 value locally:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("fitbox-code-signing.pfx")) | Set-Clipboard
+```
+
+Do not commit the PFX or its password. The signing script uses SHA-256 file digests and a DigiCert timestamp server.
+
+SmartScreen warnings can still appear temporarily with a new OV certificate. An EV certificate generally provides the strongest immediate reputation; the exact publisher experience is controlled by Microsoft, not by the installer itself.
 ## License
 
 Apache-2.0
