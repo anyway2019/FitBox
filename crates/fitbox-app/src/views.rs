@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 use fitbox_core::format;
 use fitbox_core::metrics::ValueSource;
 use fitbox_core::model::Activity;
-use fitbox_core::synth::{SampleOptions, SampleSport};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::table::{DataTable, TableState};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
@@ -16,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::chart::{self, ChartSpec};
+use crate::i18n::{self, Language};
 use crate::map_view::{self, MapColors, MapSpec, MapState};
 use crate::session::{MapMetric, Series, Session, ZoneData};
 use crate::tables::RawDelegate;
@@ -42,14 +42,14 @@ impl Tab {
         Tab::Data,
     ];
 
-    fn label(self) -> &'static str {
+    fn label(self, language: Language) -> &'static str {
         match self {
-            Tab::Overview => "概览",
-            Tab::Analysis => "分析",
-            Tab::Map => "地图",
-            Tab::Laps => "分圈",
-            Tab::Zones => "区间",
-            Tab::Data => "数据",
+            Tab::Overview => i18n::tab_label(language, 0),
+            Tab::Analysis => i18n::tab_label(language, 1),
+            Tab::Map => i18n::tab_label(language, 2),
+            Tab::Laps => i18n::tab_label(language, 3),
+            Tab::Zones => i18n::tab_label(language, 4),
+            Tab::Data => i18n::tab_label(language, 5),
         }
     }
 }
@@ -71,12 +71,13 @@ pub struct AppView {
     error: Option<String>,
     plot_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     map_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
-    raw_table: Option<(usize, Entity<TableState<RawDelegate>>)>,
+    raw_table: Option<(usize, Language, Entity<TableState<RawDelegate>>)>, 
     tz_offset: i32,
     overview_top_height: f32,
     split_dragging: bool,
     split_drag_start_y: f32,
     split_start_height: f32,
+    language: Language,
 }
 
 impl AppView {
@@ -101,6 +102,7 @@ impl AppView {
             split_dragging: false,
             split_drag_start_y: 0.0,
             split_start_height: 372.0,
+            language: Language::Chinese,
         };
         for path in files {
             view.load_file(&path, cx);
@@ -147,13 +149,15 @@ impl AppView {
     }
 
     fn open_dialog(&mut self, cx: &mut Context<Self>) {
+        let title = i18n::tr(self.language, "打开 FIT 文件", "Open FIT file");
+        let filter = i18n::tr(self.language, "FIT 文件", "FIT files");
         cx.spawn(async move |this, cx| {
             let picked = cx
                 .background_executor()
-                .spawn(async {
+                .spawn(async move {
                     rfd::FileDialog::new()
-                        .set_title("打开 FIT 文件")
-                        .add_filter("FIT 文件", &["fit"])
+                        .set_title(title)
+                        .add_filter(filter, &["fit"])
                         .pick_files()
                 })
                 .await;
@@ -162,24 +166,6 @@ impl AppView {
             }
         })
         .detach();
-    }
-
-    fn add_sample(&mut self, sport: SampleSport, cx: &mut Context<Self>) {
-        let name = match sport {
-            SampleSport::Ride => "示例骑行.fit",
-            SampleSport::Run => "示例跑步.fit",
-        };
-        let options = SampleOptions {
-            sport,
-            start_unix: 1_763_000_000 + (self.sessions.len() as i64) * 86_400,
-        };
-        match fitbox_core::parse_activity(name.to_string(), &fitbox_core::synth::sample_file(options)) {
-            Ok(activity) => self.push_activity(activity, cx),
-            Err(error) => {
-                self.error = Some(error.to_string());
-                cx.notify();
-            }
-        }
     }
 
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -233,7 +219,7 @@ impl AppView {
         let delta = f32::from(event.position.y) - self.split_drag_start_y;
         let viewport_height = f32::from(window.viewport_size().height);
         let max_height = (viewport_height - 260.0).max(320.0);
-        self.overview_top_height = (self.split_start_height + delta).clamp(250.0, max_height);
+        self.overview_top_height = (self.split_start_height + delta).clamp(300.0, max_height);
         cx.notify();
     }
 
@@ -271,7 +257,14 @@ impl AppView {
         let Some(session) = self.sessions.get(index) else {
             return;
         };
-        if self.map.fitted != Some(index) {
+        let size_changed = self
+            .map
+            .fitted_size
+            .map(|(old_width, old_height)| {
+                (old_width - width).abs() > 2.0 || (old_height - height).abs() > 2.0
+            })
+            .unwrap_or(true);
+        if self.map.fitted != Some(index) || size_changed {
             self.map.fit(index, session.track_bounds, width, height);
         }
         for key in self.map.visible_tiles(width, height) {
@@ -522,35 +515,6 @@ impl AppView {
             .into_any_element()
     }
 
-    fn compact_metric(label: &str, value: String, unit: &str, cx: &App) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap_1()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(label.to_string()),
-            )
-            .child(
-                h_flex()
-                    .items_baseline()
-                    .gap_1()
-                    .child(div().text_sm().font_semibold().child(value))
-                    .when(!unit.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(unit.to_string()),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
-
     fn section_heading(title: &str, detail: &str, cx: &App) -> AnyElement {
         h_flex()
             .w_full()
@@ -575,8 +539,10 @@ impl AppView {
         };
         let s = &session.summary;
         let muted = cx.theme().muted_foreground;
+        let language = self.language;
         let pace = session.pace;
-        let speed_label = if pace { "平均配速" } else { "平均速度" };
+        let map_height = (self.overview_top_height - 124.0).max(80.0);
+        let speed_label = if pace { i18n::tr(language, "平均配速", "Avg pace") } else { i18n::tr(language, "平均速度", "Avg speed") };
         let speed_unit = if pace { "/km" } else { "km/h" };
         let speed_value = s
             .avg_speed
@@ -599,12 +565,12 @@ impl AppView {
                 h_flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_xs().font_semibold().child("路线"))
+                    .child(div().text_xs().font_semibold().child(i18n::tr(language, "路线", "Route")))
                     .child(
                         div()
                             .text_xs()
                             .text_color(muted)
-                            .child("滚轮缩放 · 拖动平移"),
+                            .child(i18n::tr(language, "滚轮缩放 · 拖动平移", "Scroll to zoom · Drag to pan")),
                     ),
             )
             .child(self.map_toolbar(cx))
@@ -612,25 +578,60 @@ impl AppView {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .child(self.map_element("map-overview", Some(248.0), cx)),
+                    .child(self.map_element("map-overview", Some(map_height), cx)),
             );
 
-        let (extra_left, extra_right) = if s.avg_power.is_some() {
-            (
-                Self::compact_metric("训练负荷", tss, "TSS", cx),
-                Self::compact_metric("强度系数", intensity, "IF", cx),
-            )
+        let load_unit = if intensity == "--" {
+            "TSS".to_string()
         } else {
-            (
-                Self::compact_metric("热量", calories, "kcal", cx),
-                Self::compact_metric(
-                    "平均踏频",
-                    optional(s.avg_cadence, format::integer),
-                    "rpm",
-                    cx,
-                ),
-            )
+            format!("TSS · IF {intensity}")
         };
+        let mut first_row = vec![Self::metric_tile(
+            i18n::tr(language, "累计爬升", "Ascent"),
+            format::elevation(s.ascent),
+            "m",
+            cx,
+        )];
+        let mut second_row = Vec::new();
+        if s.avg_power.is_some() {
+            first_row.push(Self::metric_tile(
+                i18n::tr(language, "训练负荷", "Training load"),
+                tss,
+                &load_unit,
+                cx,
+            ));
+            second_row.push(Self::metric_tile(
+                i18n::tr(language, "平均心率", "Avg heart rate"),
+                optional(s.avg_heart_rate, format::integer),
+                "bpm",
+                cx,
+            ));
+            second_row.push(Self::metric_tile(
+                i18n::tr(language, "热量", "Calories"),
+                calories,
+                "kcal",
+                cx,
+            ));
+        } else {
+            first_row.push(Self::metric_tile(
+                i18n::tr(language, "平均心率", "Avg heart rate"),
+                optional(s.avg_heart_rate, format::integer),
+                "bpm",
+                cx,
+            ));
+            second_row.push(Self::metric_tile(
+                i18n::tr(language, "热量", "Calories"),
+                calories,
+                "kcal",
+                cx,
+            ));
+            second_row.push(Self::metric_tile(
+                i18n::tr(language, "平均踏频", "Avg cadence"),
+                optional(s.avg_cadence, format::integer),
+                "rpm",
+                cx,
+            ));
+        }
 
         let metrics = v_flex()
             .w(px(320.))
@@ -643,7 +644,7 @@ impl AppView {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(div().text_xs().text_color(muted).child("距离"))
+                    .child(div().text_xs().text_color(muted).child(i18n::tr(language, "距离", "Distance")))
                     .child(
                         h_flex()
                             .items_baseline()
@@ -661,40 +662,16 @@ impl AppView {
                 h_flex()
                     .gap_4()
                     .child(Self::metric_tile(
-                        "移动时间",
+                        i18n::tr(language, "移动时间", "Moving time"),
                         format::duration(s.moving_time),
                         "",
                         cx,
                     ))
                     .child(Self::metric_tile(speed_label, speed_value, speed_unit, cx)),
             )
-            .child(
-                h_flex()
-                    .gap_4()
-                    .child(Self::metric_tile(
-                        "累计爬升",
-                        format::elevation(s.ascent),
-                        "m",
-                        cx,
-                    ))
-                    .child(Self::metric_tile(
-                        "平均心率",
-                        optional(s.avg_heart_rate, format::integer),
-                        "bpm",
-                        cx,
-                    )),
-            )
-            .child(div().flex_1())
-            .child(
-                h_flex()
-                    .gap_4()
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(extra_left)
-                    .child(extra_right),
-            );
-
+            .child(h_flex().gap_4().children(first_row))
+            .child(h_flex().gap_4().children(second_row))
+            .child(div().flex_1());
         v_flex()
             .flex_1()
             .min_w_0()
@@ -712,7 +689,7 @@ impl AppView {
                     .px_3()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(div().text_xs().font_semibold().child("活动概览"))
+                    .child(div().text_xs().font_semibold().child(i18n::tr(self.language, "活动概览", "Activity overview")))
                     .child(
                         div()
                             .px_2()
@@ -763,6 +740,7 @@ impl AppView {
             return div().into_any_element();
         };
         let muted = cx.theme().muted_foreground;
+        let language = self.language;
         let Some(cursor) = self.cursor else {
             return div()
                 .px_3()
@@ -771,7 +749,7 @@ impl AppView {
                 .bg(cx.theme().muted)
                 .text_xs()
                 .text_color(muted)
-                .child("把鼠标移到图表上查看该时刻的数值；在图表上拖动可放大，双击还原")
+                .child(i18n::tr(language, "把鼠标移到图表上查看该时刻的数值；在图表上拖动可放大，双击还原", "Hover charts for values; drag to zoom and double-click to reset"))
                 .into_any_element();
         };
         let Some(index) = session.record_index_at(cursor) else {
@@ -780,16 +758,16 @@ impl AppView {
         let record = &session.activity.records[index];
         let pace = session.pace;
         let mut items = vec![
-            ("时间", format::duration(cursor), ""),
+            (i18n::tr(language, "时间", "Time"), format::duration(cursor), ""),
             (
-                "距离",
+                i18n::tr(language, "距离", "Distance"),
                 record.distance.map(format::distance_km).unwrap_or_default(),
                 "km",
             ),
         ];
         if let Some(speed) = record.speed {
             items.push((
-                if pace { "配速" } else { "速度" },
+                if pace { i18n::tr(language, "配速", "Pace") } else { i18n::tr(language, "速度", "Speed") },
                 if pace {
                     format::pace(speed)
                 } else {
@@ -799,10 +777,10 @@ impl AppView {
             ));
         }
         for (label, value, unit) in [
-            ("功率", record.power, "W"),
-            ("心率", record.heart_rate, "bpm"),
-            ("踏频", record.cadence, "rpm"),
-            ("海拔", record.altitude, "m"),
+            (i18n::tr(language, "功率", "Power"), record.power, "W"),
+            (i18n::tr(language, "心率", "Heart rate"), record.heart_rate, "bpm"),
+            (i18n::tr(language, "踏频", "Cadence"), record.cadence, "rpm"),
+            (i18n::tr(language, "海拔", "Altitude"), record.altitude, "m"),
         ] {
             if let Some(value) = value {
                 items.push((label, format::integer(value), unit));
@@ -832,6 +810,7 @@ impl AppView {
         spec: ChartSpec,
         cell: Arc<Mutex<Option<Bounds<Pixels>>>>,
         height: f32,
+        language: Language,
         cx: &App,
     ) -> AnyElement {
         let show_axis = spec.show_x_axis;
@@ -844,7 +823,7 @@ impl AppView {
                     .px_2()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(format!("{}（{}）", series.label, series.unit_label(pace))),
+                    .child(format!("{} ({})", i18n::series_label(language, series.id), series.unit_label(pace))),
             )
             .child(
                 div().flex_1().min_h_0().overflow_hidden().child(
@@ -903,6 +882,7 @@ impl AppView {
                 spec,
                 self.plot_bounds.clone(),
                 height,
+                self.language,
                 cx,
             ));
         }
@@ -928,7 +908,7 @@ impl AppView {
             .into_any_element()
     }
 
-    fn map_canvas(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn map_canvas(&self, width: f32, height: f32, cx: &mut Context<Self>) -> AnyElement {
         let Some(spec) = self.map_spec() else {
             return div().into_any_element();
         };
@@ -953,9 +933,8 @@ impl AppView {
             },
             move |bounds, _state, window, _cx| map_view::paint_track(&spec, bounds, window),
         )
-        .flex_1()
-        .w_full()
-        .min_h_0()
+        .w(px(width))
+        .h(px(height))
         .into_any_element()
     }
 
@@ -1012,7 +991,7 @@ impl AppView {
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .child(self.map_canvas(cx)),
+                    .child(self.map_canvas(viewport_width, viewport_height, cx)),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -1056,7 +1035,7 @@ impl AppView {
         h_flex()
             .gap_2()
             .items_center()
-            .child(div().text_xs().text_color(muted).child("轨迹着色"))
+            .child(div().text_xs().text_color(muted).child(i18n::tr(self.language, "轨迹着色", "Track color")))
             .children(MapMetric::ALL.iter().enumerate().map(|(index, metric)| {
                 let metric = *metric;
                 let selected = metric == self.map_metric;
@@ -1077,7 +1056,7 @@ impl AppView {
                     } else {
                         cx.theme().foreground
                     })
-                    .child(metric.label())
+                    .child(i18n::map_metric_label(self.language, index))
                     .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                         this.map_metric = metric;
                         cx.notify();
@@ -1111,7 +1090,7 @@ impl AppView {
             .into_any_element()
     }
 
-    fn zone_rows(&self, data: &ZoneData, unit: &str, cx: &App) -> Vec<AnyElement> {
+    fn zone_rows(&self, data: &ZoneData, unit: &str, power: bool, cx: &App) -> Vec<AnyElement> {
         let muted = cx.theme().muted_foreground;
         data.zones
             .iter()
@@ -1130,7 +1109,7 @@ impl AppView {
                     .items_center()
                     .py_1()
                     .child(div().w(px(12.)).h(px(12.)).rounded_full().bg(color))
-                    .child(div().w(px(92.)).text_sm().child(format!("Z{} {}", zone.index, zone.name)))
+                    .child(div().w(px(92.)).text_sm().child(format!("Z{} {}", zone.index, if power { i18n::power_zone_name(self.language, zone.index) } else { i18n::heart_rate_zone_name(self.language, zone.index) })))
                     .child(div().w(px(110.)).text_xs().text_color(muted).child(range))
                     .child(
                         div()
@@ -1172,6 +1151,7 @@ impl AppView {
         title: &str,
         data: &ZoneData,
         unit: &str,
+        power: bool,
         cx: &App,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
@@ -1201,7 +1181,7 @@ impl AppView {
                                 div()
                                     .text_xs()
                                     .font_semibold()
-                                    .child(format!("Z{} {}", zone.index, zone.name)),
+                                    .child(format!("Z{} {}", zone.index, if power { i18n::power_zone_name(self.language, zone.index) } else { i18n::heart_rate_zone_name(self.language, zone.index) })),
                             )
                             .child(
                                 div()
@@ -1270,16 +1250,16 @@ impl AppView {
         };
         let mut charts = Vec::new();
         if let Some(data) = &session.power_zones {
-            charts.push(self.zone_bar_chart("功率区间", data, "W", cx));
+            charts.push(self.zone_bar_chart(i18n::tr(self.language, "功率区间", "Power zones"), data, "W", true, cx));
         }
         if let Some(data) = &session.heart_rate_zones {
-            charts.push(self.zone_bar_chart("心率区间", data, "bpm", cx));
+            charts.push(self.zone_bar_chart(i18n::tr(self.language, "心率区间", "Heart-rate zones"), data, "bpm", false, cx));
         }
         if charts.is_empty() {
             return div()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child("该活动没有功率或心率数据，无法计算区间分布")
+                .child(i18n::tr(self.language, "该活动没有功率或心率数据，无法计算区间分布", "This activity has no power or heart-rate data for zone analysis"))
                 .into_any_element();
         }
         h_flex()
@@ -1303,6 +1283,7 @@ impl AppView {
             return div().into_any_element();
         };
         let muted = cx.theme().muted_foreground;
+        let language = self.language;
         let laps = &session.activity.laps;
         let pace = session.pace;
         let use_power = laps.iter().any(|lap| lap.stats.avg_power.is_some());
@@ -1325,19 +1306,19 @@ impl AppView {
                 .text_color(muted)
                 .children(
                     [
-                        ("圈", 48.0),
-                        ("时间", 84.0),
-                        ("距离", 84.0),
-                        ("平均速度", 96.0),
-                        ("平均功率", 84.0),
-                        ("标准化功率", 96.0),
-                        ("平均心率", 84.0),
-                        ("爬升", 72.0),
+                        (i18n::tr(language, "圈", "Lap"), 48.0),
+                        (i18n::tr(language, "时间", "Time"), 84.0),
+                        (i18n::tr(language, "距离", "Distance"), 84.0),
+                        (i18n::tr(language, "平均速度", "Avg speed"), 96.0),
+                        (i18n::tr(language, "平均功率", "Avg power"), 84.0),
+                        (i18n::tr(language, "标准化功率", "Normalized power"), 96.0),
+                        (i18n::tr(language, "平均心率", "Avg heart rate"), 84.0),
+                        (i18n::tr(language, "爬升", "Ascent"), 72.0),
                     ]
                     .into_iter()
                     .map(|(label, width)| Self::cell(label.to_string(), width, false, cx)),
                 )
-                .child(div().flex_1().text_xs().child(if use_power { "平均功率" } else { "平均速度" }))
+                .child(div().flex_1().text_xs().child(if use_power { i18n::tr(language, "平均功率", "Avg power") } else { i18n::tr(language, "平均速度", "Avg speed") }))
                 .into_any_element(),
         ];
 
@@ -1442,7 +1423,7 @@ impl AppView {
                         div()
                             .text_xs()
                             .text_color(muted)
-                            .child("点击某一圈可把图表缩放到该圈，并在分析页查看"),
+                            .child(i18n::tr(language, "点击某一圈可把图表缩放到该圈，并在分析页查看", "Click a lap to zoom the charts and open Analysis")),
                     )
                     .children(rows),
             )
@@ -1454,45 +1435,46 @@ impl AppView {
             return div().into_any_element();
         };
         let muted = cx.theme().muted_foreground;
+        let language = self.language;
         let athlete = &session.athlete;
         let source_note = |source: ValueSource, estimated: &str| match source {
-            ValueSource::FromFile => "来自文件".to_string(),
+            ValueSource::FromFile => i18n::tr(language, "来自文件", "From file").to_string(),
             ValueSource::Estimated => estimated.to_string(),
-            ValueSource::User => "手动设置".to_string(),
+            ValueSource::User => i18n::tr(language, "手动设置", "Manual").to_string(),
         };
         let ftp_text = athlete
             .ftp
             .map(|v| {
                 format!(
                     "{v:.0} W（{}）",
-                    source_note(athlete.ftp_source, "按最佳 20 分钟功率的 95% 估算")
+                    source_note(athlete.ftp_source, i18n::tr(language, "按最佳 20 分钟功率的 95% 估算", "Estimated from 95% of best 20-minute power"))
                 )
             })
-            .unwrap_or_else(|| "无功率数据".to_string());
+            .unwrap_or_else(|| i18n::tr(language, "无功率数据", "No power data").to_string());
         let max_hr_text = athlete
             .max_hr
             .map(|v| {
                 format!(
                     "{v:.0} bpm（{}）",
-                    source_note(athlete.max_hr_source, "取本次活动的最高心率")
+                    source_note(athlete.max_hr_source, i18n::tr(language, "取本次活动的最高心率", "Observed maximum heart rate"))
                 )
             })
-            .unwrap_or_else(|| "无心率数据".to_string());
+            .unwrap_or_else(|| i18n::tr(language, "无心率数据", "No heart-rate data").to_string());
 
         let mut children = vec![
             v_flex()
                 .gap_1()
-                .child(div().text_sm().font_semibold().child("阈值"))
-                .child(div().text_xs().text_color(muted).child(format!("功能阈值功率 FTP：{ftp_text}")))
-                .child(div().text_xs().text_color(muted).child(format!("最大心率：{max_hr_text}")))
+                .child(div().text_sm().font_semibold().child(i18n::tr(language, "阈值", "Thresholds")))
+                .child(div().text_xs().text_color(muted).child(format!("{}: {ftp_text}", i18n::tr(language, "功能阈值功率 FTP", "FTP"))))
+                .child(div().text_xs().text_color(muted).child(format!("{}: {max_hr_text}", i18n::tr(language, "最大心率", "Max heart rate"))))
                 .into_any_element(),
         ];
         if let Some(data) = &session.power_zones {
             children.push(
                 v_flex()
                     .gap_1()
-                    .child(div().text_sm().font_semibold().child("功率区间"))
-                    .children(self.zone_rows(data, "W", cx))
+                    .child(div().text_sm().font_semibold().child(i18n::tr(language, "功率区间", "Power zones")))
+                    .children(self.zone_rows(data, "W", true, cx))
                     .into_any_element(),
             );
         }
@@ -1500,8 +1482,8 @@ impl AppView {
             children.push(
                 v_flex()
                     .gap_1()
-                    .child(div().text_sm().font_semibold().child("心率区间"))
-                    .children(self.zone_rows(data, "bpm", cx))
+                    .child(div().text_sm().font_semibold().child(i18n::tr(language, "心率区间", "Heart-rate zones")))
+                    .children(self.zone_rows(data, "bpm", false, cx))
                     .into_any_element(),
             );
         }
@@ -1516,16 +1498,16 @@ impl AppView {
                     .gap_3()
                     .py_1()
                     .text_color(muted)
-                    .child(Self::cell("时长".to_string(), 96.0, false, cx))
-                    .child(Self::cell("平均功率".to_string(), 96.0, false, cx))
+                    .child(Self::cell(i18n::tr(language, "时长", "Duration").to_string(), 96.0, false, cx))
+                    .child(Self::cell(i18n::tr(language, "平均功率", "Avg power").to_string(), 96.0, false, cx))
                     .child(div().flex_1().text_xs().child(""))
                     .into_any_element(),
             ];
             for effort in &session.power_curve {
                 let label = if effort.seconds < 60 {
-                    format!("{} 秒", effort.seconds)
+                    if language == Language::Chinese { format!("{} 秒", effort.seconds) } else { format!("{} sec", effort.seconds) }
                 } else if effort.seconds % 60 == 0 {
-                    format!("{} 分钟", effort.seconds / 60)
+                    if language == Language::Chinese { format!("{} 分钟", effort.seconds / 60) } else { format!("{} min", effort.seconds / 60) }
                 } else {
                     format::duration(effort.seconds as f64)
                 };
@@ -1558,7 +1540,7 @@ impl AppView {
             children.push(
                 v_flex()
                     .gap_1()
-                    .child(div().text_sm().font_semibold().child("最佳功率（平均最大功率）"))
+                    .child(div().text_sm().font_semibold().child(i18n::tr(language, "最佳功率（平均最大功率）", "Best power (best average)")))
                     .children(rows)
                     .into_any_element(),
             );
@@ -1578,25 +1560,34 @@ impl AppView {
         let Some(index) = self.selected else {
             return div().into_any_element();
         };
-        if self.raw_table.as_ref().map(|(i, _)| *i) != Some(index) {
-            let delegate = RawDelegate::new(&self.sessions[index].activity);
+        if self.raw_table.as_ref().map(|(i, language, _)| (*i, *language)) != Some((index, self.language)) {
+            let delegate = RawDelegate::new(&self.sessions[index].activity, self.language);
             let state = cx.new(|cx| {
                 TableState::new(delegate, window, cx)
                     .col_selectable(false)
                     .col_movable(false)
             });
-            self.raw_table = Some((index, state));
+            self.raw_table = Some((index, self.language, state));
         }
-        let Some((_, state)) = self.raw_table.as_ref() else {
+        let Some((_, _, state)) = self.raw_table.as_ref() else {
             return div().into_any_element();
         };
         let activity = &self.sessions[index].activity;
-        let summary = format!(
-            "共 {} 条消息、{} 个字段，文件大小 {}",
-            activity.raw_messages.len(),
-            activity.raw_messages.iter().map(|m| m.fields.len()).sum::<usize>(),
-            format::distance(activity.file_size as f64).replace(" km", " KB")
-        );
+        let summary = if self.language == Language::Chinese {
+            format!(
+                "共 {} 条消息、{} 个字段，文件大小 {}",
+                activity.raw_messages.len(),
+                activity.raw_messages.iter().map(|m| m.fields.len()).sum::<usize>(),
+                format::distance(activity.file_size as f64).replace(" km", " KB")
+            )
+        } else {
+            format!(
+                "{} messages · {} fields · {}",
+                activity.raw_messages.len(),
+                activity.raw_messages.iter().map(|m| m.fields.len()).sum::<usize>(),
+                format::distance(activity.file_size as f64).replace(" km", " KB")
+            )
+        };
         v_flex()
             .flex_1()
             .min_h_0()
@@ -1621,12 +1612,13 @@ impl AppView {
 
     fn import_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
+        let language = self.language;
         let current_card = self.current().map(|session| {
             let sport = session
                 .activity
                 .sport
                 .label()
-                .chars()
+                .chars() // used only for the compact sport badge
                 .next()
                 .unwrap_or('·')
                 .to_string();
@@ -1671,7 +1663,7 @@ impl AppView {
                                         .text_xs()
                                         .text_color(muted)
                                         .truncate()
-                                        .child(session.subtitle(self.tz_offset)),
+                                        .child(localized_subtitle(language, session, self.tz_offset)),
                                 ),
                         ),
                 )
@@ -1694,7 +1686,7 @@ impl AppView {
                             div()
                                 .text_xs()
                                 .text_color(muted)
-                                .child(session.activity.sport.label()),
+                                .child(i18n::sport_label(language, session.activity.sport)),
                         ),
                 )
                 .into_any_element()
@@ -1707,7 +1699,7 @@ impl AppView {
                 .activity
                 .sport
                 .label()
-                .chars()
+                .chars() // used only for the compact sport badge
                 .next()
                 .unwrap_or('·')
                 .to_string();
@@ -1776,7 +1768,7 @@ impl AppView {
                                             .truncate()
                                             .child(format!(
                                                 "{} · {} · {} km",
-                                                session.activity.sport.label(),
+                                                i18n::sport_label(language, session.activity.sport),
                                                 format::duration(session.summary.moving_time),
                                                 format::distance_km(session.summary.distance)
                                             )),
@@ -1800,7 +1792,7 @@ impl AppView {
                 .p_4()
                 .text_xs()
                 .text_color(muted)
-                .child("拖入 FIT 文件，或点击右上角 +")
+                .child(i18n::tr(language, "拖入 FIT 文件，或点击右上角 +", "Drop a FIT file here or click +"))
                 .into_any_element()
         } else {
             div()
@@ -1830,7 +1822,7 @@ impl AppView {
                     .px_3()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(div().text_xs().font_semibold().child("项目"))
+                    .child(div().text_xs().font_semibold().child(i18n::tr(language, "项目", "Project")))
                     .child(
                         h_flex()
                             .items_center()
@@ -1839,13 +1831,13 @@ impl AppView {
                                 div()
                                     .text_xs()
                                     .text_color(muted)
-                                    .child(format!("{} 个文件", self.sessions.len())),
+                                    .child(if language == Language::Chinese { format!("{} 个文件", self.sessions.len()) } else { format!("{} files", self.sessions.len()) }),
                             )
                             .child(
                                 div()
                                     .id("import-fit-plus")
                                     .role(Role::Button)
-                                    .aria_label("选择 FIT 文件")
+                                    .aria_label(i18n::tr(language, "选择 FIT 文件", "Choose FIT file"))
                                     .w(px(24.))
                                     .h(px(22.))
                                     .rounded_sm()
@@ -1873,59 +1865,16 @@ impl AppView {
                     .px_3()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(div().text_xs().font_semibold().child("文件列表"))
+                    .child(div().text_xs().font_semibold().child(i18n::tr(language, "文件列表", "Files")))
                     .child(
                         div()
                             .text_xs()
                             .text_color(muted)
-                            .child("拖拽导入"),
+                            .child(i18n::tr(language, "拖拽导入", "Drag to import")),
                     ),
             )
             .child(list)
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .gap_2()
-                    .p_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .id("sample-ride")
-                            .role(Role::Button)
-                            .aria_label("示例骑行")
-                            .flex_1()
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(cx.theme().muted)
-                            .text_center()
-                            .text_xs()
-                            .cursor_pointer()
-                            .child("示例骑行")
-                            .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                this.add_sample(SampleSport::Ride, cx)
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("sample-run")
-                            .role(Role::Button)
-                            .aria_label("示例跑步")
-                            .flex_1()
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(cx.theme().muted)
-                            .text_center()
-                            .text_xs()
-                            .cursor_pointer()
-                            .child("示例跑步")
-                            .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                this.add_sample(SampleSport::Run, cx)
-                            })),
-                    ),
-            )
+
             .into_any_element()
     }
     fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1942,7 +1891,7 @@ impl AppView {
                 div()
                     .id(("tab", index))
                     .role(Role::Button)
-                    .aria_label(tab.label())
+                    .aria_label(tab.label(self.language))
                     .px_3()
                     .py_1()
                     .rounded_sm()
@@ -1959,7 +1908,7 @@ impl AppView {
                     } else {
                         cx.theme().muted_foreground
                     })
-                    .child(tab.label())
+                    .child(tab.label(self.language))
                     .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                         this.tab = tab;
                         cx.notify();
@@ -1969,55 +1918,56 @@ impl AppView {
             .into_any_element()
     }
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(session) = self.current() else {
-            return div().into_any_element();
-        };
-        let muted = cx.theme().muted_foreground;
-        let zoomed = self.range.0 > 0.0 || self.range.1 < session.duration - 0.5;
-        v_flex()
-            .px_4()
-            .pt_3()
-            .pb_2()
-            .gap_2()
+        let zoomed = self
+            .current()
+            .is_some_and(|session| self.range.0 > 0.0 || self.range.1 < session.duration - 0.5);
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_3()
+            .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
+            .child(self.tab_bar(cx))
             .child(
                 h_flex()
-                    .justify_between()
                     .items_center()
-                    .gap_3()
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_lg()
-                                    .font_semibold()
-                                    .truncate()
-                                    .child(session.title()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .truncate()
-                                    .child(session.subtitle(self.tz_offset)),
-                            ),
-                    )
+                    .gap_2()
                     .when(zoomed, |this| {
                         this.child(
-                            Button::new("reset-zoom")
-                                .label("重置缩放")
+                            Button::new("reset-zoom-header")
+                                .label(i18n::tr(self.language, "重置缩放", "Reset zoom"))
                                 .outline()
                                 .small()
-                                .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                    this.reset_zoom(cx)
-                                })),
+                                .on_click(cx.listener(
+                                    |this, _event: &ClickEvent, _window, cx| this.reset_zoom(cx),
+                                )),
                         )
-                    }),
+                    })
+                    .child(
+                        div()
+                            .id("language-toggle")
+                            .role(Role::Button)
+                            .aria_label(self.language.switch_label())
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(cx.theme().muted)
+                            .text_xs()
+                            .font_semibold()
+                            .cursor_pointer()
+                            .child(self.language.switch_label())
+                            .on_click(cx.listener(
+                                |this, _event: &ClickEvent, _window, cx| {
+                                    this.language = this.language.toggle();
+                                    cx.notify();
+                                },
+                            )),
+                    ),
             )
-            .child(self.tab_bar(cx))
             .into_any_element()
     }
     fn overview(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -2080,11 +2030,11 @@ impl AppView {
                             .child(self.chart_section(
                                 &["speed", "heart_rate", "power", "altitude"],
                                 158.0,
-                                "时间轴分析",
-                                "拖动选择区间 · 双击还原 · 十字准星联动",
+                                i18n::tr(self.language, "时间轴分析", "Timeline analysis"),
+                                i18n::tr(self.language, "拖动选择区间 · 双击还原 · 十字准星联动", "Drag to select a range · Double-click to reset · Synced crosshair"),
                                 cx,
                             ))
-                            .child(Self::section_heading("区间分布", "按训练阈值统计", cx))
+                            .child(Self::section_heading(i18n::tr(self.language, "区间分布", "Zone distribution"), i18n::tr(self.language, "按训练阈值统计", "Based on training thresholds"), cx))
                             .child(
                                 div()
                                     .w_full()
@@ -2117,8 +2067,8 @@ impl AppView {
                     .child(self.chart_section(
                         &ids,
                         186.0,
-                        "逐秒分析",
-                        "所有数据通道 · 十字准星联动",
+                        i18n::tr(self.language, "逐秒分析", "Second-by-second analysis"),
+                        i18n::tr(self.language, "所有数据通道 · 十字准星联动", "All channels · Synced crosshair"),
                         cx,
                     )),
             )
@@ -2139,7 +2089,7 @@ impl AppView {
                     .child(
                         v_flex()
                             .gap_1()
-                            .child(div().text_sm().font_semibold().child("路线回放"))
+                            .child(div().text_sm().font_semibold().child(i18n::tr(self.language, "路线回放", "Route playback")))
                             .child(
                                 div()
                                     .text_xs()
@@ -2147,16 +2097,17 @@ impl AppView {
                                     .child({
                                         let count = self.current().map(|s| s.track.len()).unwrap_or(0);
                                         let tile_state = if !self.map.pending.is_empty() {
-                                            "地图加载中".to_string()
+                                            i18n::tr(self.language, "地图加载中", "Loading map").to_string()
                                         } else if !self.map.failed.is_empty() {
-                                            "部分瓦片暂不可用".to_string()
+                                            i18n::tr(self.language, "部分瓦片暂不可用", "Some map tiles are unavailable").to_string()
                                         } else {
-                                            format!("{} 个瓦片已缓存", self.map.tiles.len())
+                                            if self.language == Language::Chinese { format!("{} 个瓦片已缓存", self.map.tiles.len()) } else { format!("{} tiles cached", self.map.tiles.len()) }
                                         };
-                                        format!(
-                                            "{count} 个定位点 · zoom {} · {tile_state}",
-                                            self.map.zoom,
-                                        )
+                                        if self.language == Language::Chinese {
+                                            format!("{count} 个定位点 · zoom {} · {tile_state}", self.map.zoom)
+                                        } else {
+                                            format!("{count} GPS points · zoom {} · {tile_state}", self.map.zoom)
+                                        }
                                     }),
                             ),
                     )
@@ -2191,7 +2142,7 @@ impl AppView {
                             .px_3()
                             .border_b_1()
                             .border_color(cx.theme().border)
-                            .child(div().text_xs().font_semibold().child("活动概览")),
+                            .child(div().text_xs().font_semibold().child(i18n::tr(self.language, "活动概览", "Activity overview"))),
                     )
                     .child(
                         v_flex()
@@ -2203,13 +2154,13 @@ impl AppView {
                                 div()
                                     .text_lg()
                                     .font_semibold()
-                                    .child("加载活动后显示地图、数据概览与时间轴"),
+                                    .child(i18n::tr(self.language, "加载活动后显示地图、数据概览与时间轴", "Load an activity to view maps, metrics, and timeline charts")),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(muted)
-                                    .child("支持拖拽 FIT 文件到窗口，也可使用顶部示例活动"),
+                                    .child(i18n::tr(self.language, "支持拖拽 FIT 文件到窗口，或点击项目面板右上角 +", "Drag a FIT file into the window or click + in the Project panel")),
                             ),
                     ),
             )
@@ -2239,6 +2190,16 @@ impl AppView {
     }
 }
 
+fn localized_subtitle(language: Language, session: &Session, offset_hours: i32) -> String {
+    let mut parts = vec![i18n::sport_label(language, session.activity.sport).to_string()];
+    if let Some(start) = session.activity.start_time {
+        parts.push(format::datetime(start, offset_hours));
+    }
+    if let Some(device) = &session.activity.device_name {
+        parts.push(device.clone());
+    }
+    parts.join(" · ")
+}
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.request_map_tiles(cx);

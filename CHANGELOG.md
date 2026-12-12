@@ -2,7 +2,7 @@
 
 All notable changes to FitBox are documented here.
 
-## [Unreleased]
+## [0.1.2] - 2026-12-12
 
 ### Added
 
@@ -11,6 +11,14 @@ All notable changes to FitBox are documented here.
 - AE-style project panel with the selected activity summary, a scrollable file list, and add/drag import controls.
 - Vertically resizable overview splitter with adaptive map, overview, and timeline panels.
 - Branded FitBox application icon embedded in Windows executables and platform packages.
+- Chinese/English in-app language switch with localized navigation, metrics, charts, zones, tables, and dialogs.
+- Chinese README as the default with a linked English README.
+- Overview metrics regrouped so ascent, training load, and intensity factor share equal spacing.
+- Adaptive overview map sizing while dragging the workspace splitter.
+- Automatic map fitting that recalculates zoom and center when GPS track bounds or viewport size change.
+- Explicit-size track canvas so route geometry remains visible over raster tiles.
+- Removed built-in sample activity buttons.
+
 ## [0.1.1] - 2026-12-12
 
 ### Fixed
@@ -38,5 +46,6 @@ All notable changes to FitBox are documented here.
 - Prevented heart-rate and temperature metrics from overflowing the overview panel.
 - Replaced zone lists with horizontal zone distribution bars.
 
+[0.1.2]: https://github.com/anyway2019/FitBox/releases/tag/v0.1.2
 [0.1.1]: https://github.com/anyway2019/FitBox/releases/tag/v0.1.1
 [0.1.0]: https://github.com/anyway2019/FitBox/releases/tag/v0.1.0

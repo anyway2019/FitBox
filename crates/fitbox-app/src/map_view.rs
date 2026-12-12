@@ -43,6 +43,8 @@ pub struct MapState {
     pub source: TileSource,
     /// Session index the view was last fitted to.
     pub fitted: Option<usize>,
+    /// Viewport size used for the last automatic track fit.
+    pub fitted_size: Option<(f32, f32)>,
     /// Pointer position and map centre at the start of a drag.
     pub drag: Option<(Point<Pixels>, (f64, f64))>,
     pub moved: bool,
@@ -58,6 +60,7 @@ impl MapState {
             failed: HashSet::new(),
             source: TileSource::public_default(),
             fitted: None,
+            fitted_size: None,
             drag: None,
             moved: false,
         }
@@ -70,6 +73,7 @@ impl MapState {
             self.center = bounds.center();
         }
         self.fitted = Some(session_index);
+        self.fitted_size = Some((width, height));
     }
 
     /// World pixel coordinates of the viewport's top-left corner.

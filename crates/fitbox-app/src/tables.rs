@@ -5,6 +5,8 @@ use gpui_kit::component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 
+use crate::i18n::{self, Language};
+
 /// One field of one message, flattened for display.
 pub struct RawRow {
     pub message: usize,
@@ -22,7 +24,7 @@ pub struct RawDelegate {
 }
 
 impl RawDelegate {
-    pub fn new(activity: &Activity) -> RawDelegate {
+    pub fn new(activity: &Activity, language: Language) -> RawDelegate {
         let mut rows = Vec::new();
         for (message, raw) in activity.raw_messages.iter().enumerate() {
             for (field, value) in &raw.fields {
@@ -38,9 +40,9 @@ impl RawDelegate {
             rows,
             columns: vec![
                 Column::new("message", "#").width(70.).sortable(),
-                Column::new("kind", "消息类型").width(150.).sortable(),
-                Column::new("field", "字段").width(220.).sortable(),
-                Column::new("value", "值").width(380.).sortable(),
+                Column::new("kind", i18n::tr(language, "消息类型", "Message type")).width(150.).sortable(),
+                Column::new("field", i18n::tr(language, "字段", "Field")).width(220.).sortable(),
+                Column::new("value", i18n::tr(language, "值", "Value")).width(380.).sortable(),
             ],
             sort_column: 0,
             sort_order: ColumnSort::Ascending,

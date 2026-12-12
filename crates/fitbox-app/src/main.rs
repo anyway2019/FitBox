@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod chart;
+mod i18n;
 mod map_view;
 mod session;
 mod tables;

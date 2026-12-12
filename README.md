@@ -1,31 +1,34 @@
+[中文](README.md) | [English](README.en.md)
+
 # FitBox
 
-FitBox is a native desktop application for visualizing and analyzing Garmin `.fit` activity files.
+FitBox 是一个用于查看和分析 Garmin `.fit` 运动文件的原生桌面应用。
 
-The project is being rebuilt in Rust with GPUI Kit. The original React/Vite implementation remains in `src/` as a reference.
+项目正在使用 Rust + GPUI Kit 重构；原 React/Vite 版本保留在 `src/` 中作为参考。
 
-## Highlights
+## 功能
 
-- Native desktop UI with a dark, panel-based analysis workspace
-- FIT parsing, raw messages, laps, sessions, GPS tracks, and device metadata
-- Synced charts with crosshair, drag-to-zoom, and double-click reset
-- Speed/pace, heart rate, power, cadence, temperature, elevation, and grade charts
-- Training metrics: NP, IF, TSS, FTP estimation, power zones, HR zones, and best efforts
-- Import map with activity list and overview
-- Interactive AMap basemap with OpenStreetMap fallback; no API key required
-- Zone distributions rendered as horizontal bars
+- 深色、原生、可拖拽分栏的桌面分析界面
+- FIT 解析：记录、原始消息、分圈、Session、GPS 轨迹和设备信息
+- 联动图表：十字准星、拖动缩放、双击还原
+- 速度/配速、心率、功率、踏频、温度、海拔和坡度图表
+- 训练指标：NP、IF、TSS、FTP 估算、功率区间、心率区间、最佳努力
+- AE 风格项目面板：当前活动、可滚动文件列表、加号选择和拖拽导入
+- 高德公开地图作为主源，OpenStreetMap 作为备用源，无需 API key
+- 横向区间分布柱状图
+- 内置中英文界面切换
 
-## Download
+## 下载
 
-Download the latest Windows, macOS, or Linux package from [GitHub Releases](https://github.com/anyway2019/FitBox/releases).
+请前往 [GitHub Releases](https://github.com/anyway2019/FitBox/releases) 下载最新版本。
 
-Release artifacts:
+发布包包括：
 
-- Windows: NSIS installer and portable ZIP
-- macOS: DMG containing `FitBox.app`
-- Linux: DEB package and portable tar.gz
+- Windows：NSIS 安装程序和便携 ZIP
+- macOS：包含 `FitBox.app` 的 DMG
+- Linux：DEB 安装包和便携 tar.gz
 
-## Build from source
+## 从源码构建
 
 ### Windows
 
@@ -35,7 +38,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 cargo build --release -p fitbox-app
 ```
 
-The binary is produced at `target\release\fitbox.exe`.
+生成文件位于 `target\release\fitbox.exe`。
 
 ### macOS / Linux
 
@@ -43,47 +46,47 @@ The binary is produced at `target\release\fitbox.exe`.
 cargo build --release -p fitbox-app
 ```
 
-The binary is produced at `target/release/fitbox`.
+生成文件位于 `target/release/fitbox`。
 
-## Run
+## 运行
 
 ```bash
 cargo run -p fitbox-app
 ```
 
-You can also drag a `.fit` file into the application window.
+也可以直接把 `.fit` 文件拖入应用窗口。
 
-## Tests
+## 测试
 
 ```bash
 cargo test --workspace
 ```
 
-## Map providers
+## 地图服务
 
-The primary raster provider is AMap's public keyless endpoint. When unavailable, FitBox falls back to OpenStreetMap. Set `FITBOX_TILE_URL` to override the primary XYZ template; `{z}`, `{x}`, and `{y}` placeholders are supported.
+默认使用高德公开免 key 瓦片，失效时回退到 OpenStreetMap。可以通过 `FITBOX_TILE_URL` 覆盖主地图源，支持 `{z}`、`{x}` 和 `{y}` 占位符。
 
-Mapbox is intentionally not configured by default because it requires an access token.
+Mapbox 默认未启用，因为它需要 access token。
 
+## Windows 代码签名
 
-## Windows code signing
+Windows SmartScreen 会检查 Authenticode 签名和发布者信誉。自签名证书无法解决公开发布时的安全提示，应使用受信任的 OV 或 EV 代码签名证书。
 
-Windows SmartScreen verifies Authenticode signatures and publisher reputation. A self-signed certificate is not sufficient for public downloads; use a trusted OV or EV code-signing certificate.
+发布工作流在配置以下 GitHub Secrets 后会同时签名 `fitbox.exe` 和 NSIS 安装程序：
 
-The release workflow signs both `fitbox.exe` and the NSIS installer when these repository secrets are configured:
+- `WINDOWS_CERTIFICATE`：PFX 文件经过 Base64 编码后的字符串
+- `WINDOWS_CERTIFICATE_PASSWORD`：PFX 导出密码
 
-- `WINDOWS_CERTIFICATE`: the PFX file encoded as one Base64 string
-- `WINDOWS_CERTIFICATE_PASSWORD`: the PFX export password
-
-Create the Base64 value locally:
+本地生成 Base64：
 
 ```powershell
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("fitbox-code-signing.pfx")) | Set-Clipboard
 ```
 
-Do not commit the PFX or its password. The signing script uses SHA-256 file digests and a DigiCert timestamp server.
+不要提交 PFX 或密码。签名脚本使用 SHA-256 摘要和 DigiCert 时间戳服务。
 
-SmartScreen warnings can still appear temporarily with a new OV certificate. An EV certificate generally provides the strongest immediate reputation; the exact publisher experience is controlled by Microsoft, not by the installer itself.
-## License
+新 OV 证书仍可能短时间触发 SmartScreen 提示，需要积累下载信誉；EV 证书通常能提供更强的即时信任效果。
+
+## 许可证
 
 Apache-2.0

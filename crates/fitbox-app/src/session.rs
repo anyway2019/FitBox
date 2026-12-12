@@ -21,7 +21,6 @@ pub enum SeriesKind {
 #[derive(Clone)]
 pub struct Series {
     pub id: &'static str,
-    pub label: &'static str,
     pub unit: &'static str,
     pub color: Hsla,
     pub kind: SeriesKind,
@@ -72,15 +71,6 @@ impl MapMetric {
         MapMetric::HeartRate,
         MapMetric::Altitude,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            MapMetric::Speed => "速度",
-            MapMetric::Power => "功率",
-            MapMetric::HeartRate => "心率",
-            MapMetric::Altitude => "海拔",
-        }
-    }
 
     pub fn value(self, record: &Record) -> Option<f64> {
         match self {
@@ -166,7 +156,6 @@ impl Session {
         push_series(
             &mut chart_series,
             "altitude",
-            "海拔",
             "m",
             theme::hex(theme::ALTITUDE),
             SeriesKind::Area,
@@ -176,7 +165,6 @@ impl Session {
         push_series(
             &mut chart_series,
             "speed",
-            "速度",
             "m/s",
             theme::hex(theme::SPEED),
             SeriesKind::Line,
@@ -186,7 +174,6 @@ impl Session {
         push_series(
             &mut chart_series,
             "power",
-            "功率",
             "W",
             theme::hex(theme::POWER),
             SeriesKind::Line,
@@ -196,7 +183,6 @@ impl Session {
         push_series(
             &mut chart_series,
             "heart_rate",
-            "心率",
             "bpm",
             theme::hex(theme::HEART_RATE),
             SeriesKind::Line,
@@ -206,7 +192,6 @@ impl Session {
         push_series(
             &mut chart_series,
             "cadence",
-            "踏频",
             "rpm",
             theme::hex(theme::CADENCE),
             SeriesKind::Line,
@@ -216,7 +201,6 @@ impl Session {
         push_series(
             &mut chart_series,
             "temperature",
-            "温度",
             "°C",
             theme::hex(theme::TEMPERATURE),
             SeriesKind::Line,
@@ -232,7 +216,6 @@ impl Session {
         if grade_points.len() >= 2 {
             chart_series.push(Series {
                 id: "grade",
-                label: "坡度",
                 unit: "%",
                 color: theme::hex(theme::GRADE),
                 kind: SeriesKind::Area,
@@ -352,25 +335,12 @@ impl Session {
     pub fn title(&self) -> String {
         self.activity.file_name.clone()
     }
-
-    /// Sport, date, and device in one line.
-    pub fn subtitle(&self, offset_hours: i32) -> String {
-        let mut parts = vec![self.activity.sport.label().to_string()];
-        if let Some(start) = self.activity.start_time {
-            parts.push(format::datetime(start, offset_hours));
-        }
-        if let Some(device) = &self.activity.device_name {
-            parts.push(device.clone());
-        }
-        parts.join(" · ")
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn push_series(
     out: &mut Vec<Series>,
     id: &'static str,
-    label: &'static str,
     unit: &'static str,
     color: Hsla,
     kind: SeriesKind,
@@ -381,7 +351,6 @@ fn push_series(
     if points.len() >= 2 {
         out.push(Series {
             id,
-            label,
             unit,
             color,
             kind,
