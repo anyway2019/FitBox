@@ -8,6 +8,8 @@ All notable changes to FitBox are documented here.
 
 - Authenticode signing steps for the Windows application and NSIS installer.
 - GitHub Actions signing through `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` secrets.
+- AE-style project panel with the selected activity summary, a scrollable file list, and add/drag import controls.
+- Vertically resizable overview splitter with adaptive map, overview, and timeline panels.
 ## [0.1.1] - 2026-12-12
 
 ### Fixed

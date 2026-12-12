@@ -73,6 +73,10 @@ pub struct AppView {
     map_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     raw_table: Option<(usize, Entity<TableState<RawDelegate>>)>,
     tz_offset: i32,
+    overview_top_height: f32,
+    split_dragging: bool,
+    split_drag_start_y: f32,
+    split_start_height: f32,
 }
 
 impl AppView {
@@ -93,6 +97,10 @@ impl AppView {
             map_bounds: Arc::new(Mutex::new(None)),
             raw_table: None,
             tz_offset: chrono::Local::now().offset().local_minus_utc() / 3600,
+            overview_top_height: 372.0,
+            split_dragging: false,
+            split_drag_start_y: 0.0,
+            split_start_height: 372.0,
         };
         for path in files {
             view.load_file(&path, cx);
@@ -201,6 +209,40 @@ impl AppView {
         }
     }
 
+    fn on_overview_split_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.split_dragging = true;
+        self.split_drag_start_y = f32::from(event.position.y);
+        self.split_start_height = self.overview_top_height;
+        cx.notify();
+    }
+
+    fn on_overview_split_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.split_dragging {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.split_dragging = false;
+            cx.notify();
+            return;
+        }
+        let delta = f32::from(event.position.y) - self.split_drag_start_y;
+        let viewport_height = f32::from(window.viewport_size().height);
+        let max_height = (viewport_height - 260.0).max(320.0);
+        self.overview_top_height = (self.split_start_height + delta).clamp(250.0, max_height);
+        cx.notify();
+    }
+
+    fn on_overview_split_up(&mut self, _event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if self.split_dragging {
+            self.split_dragging = false;
+            cx.notify();
+        }
+    }
     // ----- map ------------------------------------------------------------
 
     fn map_viewport(&self) -> (f32, f32) {
@@ -1579,6 +1621,85 @@ impl AppView {
 
     fn import_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
+        let current_card = self.current().map(|session| {
+            let sport = session
+                .activity
+                .sport
+                .label()
+                .chars()
+                .next()
+                .unwrap_or('·')
+                .to_string();
+            v_flex()
+                .w_full()
+                .gap_2()
+                .p_3()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().background.opacity(0.45))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(28.))
+                                .h(px(28.))
+                                .rounded_sm()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(theme::hex(theme::ACCENT))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(gpui_kit::white())
+                                .child(sport),
+                        )
+                        .child(
+                            v_flex()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .truncate()
+                                        .child(session.title()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .truncate()
+                                        .child(session.subtitle(self.tz_offset)),
+                                ),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_4()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(format!("{} km", format::distance_km(session.summary.distance))),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(format::duration(session.summary.moving_time)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(session.activity.sport.label()),
+                        ),
+                )
+                .into_any_element()
+        });
+
         let mut rows = Vec::new();
         for (index, session) in self.sessions.iter().enumerate() {
             let selected = self.selected == Some(index);
@@ -1596,16 +1717,17 @@ impl AppView {
                     .role(Role::Button)
                     .aria_label(session.title())
                     .w_full()
-                    .p_2()
+                    .px_2()
+                    .py_2()
                     .rounded_sm()
                     .border_1()
                     .border_color(if selected {
-                        theme::hex(theme::ACCENT).opacity(0.45)
+                        theme::hex(theme::ACCENT).opacity(0.40)
                     } else {
                         transparent_black()
                     })
                     .bg(if selected {
-                        theme::hex(theme::ACCENT).opacity(0.12)
+                        theme::hex(theme::ACCENT).opacity(0.13)
                     } else {
                         transparent_black()
                     })
@@ -1651,6 +1773,7 @@ impl AppView {
                                         div()
                                             .text_xs()
                                             .text_color(muted)
+                                            .truncate()
                                             .child(format!(
                                                 "{} · {} · {} km",
                                                 session.activity.sport.label(),
@@ -1666,6 +1789,29 @@ impl AppView {
                     .into_any_element(),
             );
         }
+
+        let list = if rows.is_empty() {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .text_xs()
+                .text_color(muted)
+                .child("拖入 FIT 文件，或点击右上角 +")
+                .into_any_element()
+        } else {
+            div()
+                .id("loaded-activities")
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .child(v_flex().gap_1().p_2().children(rows))
+                .into_any_element()
+        };
 
         v_flex()
             .w(px(392.))
@@ -1684,110 +1830,101 @@ impl AppView {
                     .px_3()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(div().text_xs().font_semibold().child("导入活动"))
+                    .child(div().text_xs().font_semibold().child("项目"))
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(format!("{} 个文件", self.sessions.len())),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap_3()
-                    .p_3()
-                    .child(
-                        v_flex()
-                            .id("fit-drop-zone")
-                            .role(Role::Button)
-                            .aria_label("打开或拖入 FIT 文件")
-                            .h(px(118.))
-                            .flex_shrink_0()
+                        h_flex()
                             .items_center()
-                            .justify_center()
-                            .gap_1()
-                            .rounded_sm()
-                            .border_1()
-                            .border_dashed()
-                            .border_color(theme::hex(theme::ACCENT).opacity(0.55))
-                            .bg(theme::hex(theme::ACCENT).opacity(0.06))
-                            .cursor_pointer()
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .text_color(theme::hex(theme::ACCENT))
-                                    .child("＋"),
-                            )
-                            .child(div().text_sm().font_semibold().child("拖入 FIT 文件"))
+                            .gap_2()
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(muted)
-                                    .child("或点击这里选择文件"),
+                                    .child(format!("{} 个文件", self.sessions.len())),
                             )
+                            .child(
+                                div()
+                                    .id("import-fit-plus")
+                                    .role(Role::Button)
+                                    .aria_label("选择 FIT 文件")
+                                    .w(px(24.))
+                                    .h(px(22.))
+                                    .rounded_sm()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(theme::hex(theme::ACCENT))
+                                    .text_color(gpui_kit::white())
+                                    .font_semibold()
+                                    .cursor_pointer()
+                                    .child("+")
+                                    .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                        this.open_dialog(cx)
+                                    })),
+                            ),
+                    ),
+            )
+            .when_some(current_card, |this, card| this.child(card))
+            .child(
+                h_flex()
+                    .h(px(28.))
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(div().text_xs().font_semibold().child("文件列表"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child("拖拽导入"),
+                    ),
+            )
+            .child(list)
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .p_2()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .id("sample-ride")
+                            .role(Role::Button)
+                            .aria_label("示例骑行")
+                            .flex_1()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(cx.theme().muted)
+                            .text_center()
+                            .text_xs()
+                            .cursor_pointer()
+                            .child("示例骑行")
                             .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                this.open_dialog(cx)
+                                this.add_sample(SampleSport::Ride, cx)
                             })),
                     )
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id("sample-ride")
-                                    .role(Role::Button)
-                                    .aria_label("示例骑行")
-                                    .flex_1()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(cx.theme().muted)
-                                    .text_center()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .child("示例骑行")
-                                    .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                        this.add_sample(SampleSport::Ride, cx)
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("sample-run")
-                                    .role(Role::Button)
-                                    .aria_label("示例跑步")
-                                    .flex_1()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .bg(cx.theme().muted)
-                                    .text_center()
-                                    .text_xs()
-                                    .cursor_pointer()
-                                    .child("示例跑步")
-                                    .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                        this.add_sample(SampleSport::Run, cx)
-                                    })),
-                            ),
-                    )
-                    .when(!rows.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child("已加载活动"),
-                        )
-                        .child(
-                            div()
-                                .id("loaded-activities")
-                                .w_full()
-                                .h(px(140.))
-                                .flex_shrink_0()
-                                .overflow_y_scrollbar()
-                                .child(v_flex().gap_1().children(rows)),
-                        )
-                    }),
+                        div()
+                            .id("sample-run")
+                            .role(Role::Button)
+                            .aria_label("示例跑步")
+                            .flex_1()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(cx.theme().muted)
+                            .text_center()
+                            .text_xs()
+                            .cursor_pointer()
+                            .child("示例跑步")
+                            .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                this.add_sample(SampleSport::Run, cx)
+                            })),
+                    ),
             )
             .into_any_element()
     }
@@ -1884,42 +2021,80 @@ impl AppView {
             .into_any_element()
     }
     fn overview(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("overview-scroll")
+        let top_height = self.overview_top_height;
+        v_flex()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .p_4()
+            .p_3()
             .child(
-                v_flex()
+                h_flex()
+                    .w_full()
+                    .h(px(top_height))
+                    .flex_shrink_0()
+                    .items_stretch()
                     .gap_3()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .h(px(372.))
-                            .items_stretch()
-                            .gap_3()
-                            .child(self.import_panel(cx))
-                            .child(self.overview_hero(cx)),
+                    .child(self.import_panel(cx))
+                    .child(self.overview_hero(cx)),
+            )
+            .child(
+                div()
+                    .id("overview-splitter")
+                    .w_full()
+                    .h(px(10.))
+                    .flex_shrink_0()
+                    .cursor_row_resize()
+                    .flex()
+                    .items_center()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                            this.on_overview_split_down(event, cx)
+                        }),
                     )
-                    .child(self.readout(cx))
-                    .child(self.chart_section(
-                        &["speed", "heart_rate", "power", "altitude"],
-                        158.0,
-                        "时间轴分析",
-                        "拖动选择区间 · 双击还原 · 十字准星联动",
-                        cx,
-                    ))
-                    .child(Self::section_heading("区间分布", "按训练阈值统计", cx))
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                        this.on_overview_split_move(event, window, cx)
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                            this.on_overview_split_up(event, cx)
+                        }),
+                    )
                     .child(
                         div()
                             .w_full()
-                            .p_3()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().tab_bar)
-                            .child(self.zone_summary(cx)),
+                            .h(px(1.))
+                            .bg(cx.theme().border),
+                    ),
+            )
+            .child(
+                div()
+                    .id("overview-bottom")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        v_flex()
+                            .gap_3()
+                            .child(self.readout(cx))
+                            .child(self.chart_section(
+                                &["speed", "heart_rate", "power", "altitude"],
+                                158.0,
+                                "时间轴分析",
+                                "拖动选择区间 · 双击还原 · 十字准星联动",
+                                cx,
+                            ))
+                            .child(Self::section_heading("区间分布", "按训练阈值统计", cx))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .p_3()
+                                    .rounded_sm()
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().tab_bar)
+                                    .child(self.zone_summary(cx)),
+                            ),
                     ),
             )
             .into_any_element()
