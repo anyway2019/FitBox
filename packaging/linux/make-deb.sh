@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.1.1}"
 ARCH="${ARCH:-amd64}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PKG="$ROOT/dist/FitBox_${VERSION}_${ARCH}"

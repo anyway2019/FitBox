@@ -2,6 +2,13 @@
 
 All notable changes to FitBox are documented here.
 
+## [0.1.1] - 2026-12-12
+
+### Fixed
+
+- Removed the Windows console window when launching FitBox by using the GUI subsystem.
+- Updated packaged release defaults to version `0.1.1`.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added
@@ -22,4 +29,5 @@ All notable changes to FitBox are documented here.
 - Prevented heart-rate and temperature metrics from overflowing the overview panel.
 - Replaced zone lists with horizontal zone distribution bars.
 
+[0.1.1]: https://github.com/anyway2019/FitBox/releases/tag/v0.1.1
 [0.1.0]: https://github.com/anyway2019/FitBox/releases/tag/v0.1.0
