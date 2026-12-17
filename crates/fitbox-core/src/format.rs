@@ -83,9 +83,8 @@ pub fn percent(fraction: f64) -> String {
 }
 
 fn fixed_offset(offset_hours: i32) -> FixedOffset {
-    FixedOffset::east_opt(offset_hours * 3600).unwrap_or_else(|| {
-        FixedOffset::east_opt(0).expect("UTC offset is always valid")
-    })
+    FixedOffset::east_opt(offset_hours * 3600)
+        .unwrap_or_else(|| FixedOffset::east_opt(0).expect("UTC offset is always valid"))
 }
 
 /// Format a timestamp in a fixed offset, for example `2026-12-11 08:30`.

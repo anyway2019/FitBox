@@ -2,9 +2,11 @@
 
 use std::sync::Arc;
 
+use fitbox_core::channels::{ChannelRegistry, ChannelSource};
 use fitbox_core::format;
+use fitbox_core::intervals::{detect_intervals_in_records, Interval};
 use fitbox_core::metrics::{self, Athlete, BestEffort, Summary, Zone};
-use fitbox_core::model::{Activity, Record};
+use fitbox_core::model::{Activity, Record, Sport};
 use fitbox_core::series;
 use gpui_kit::Hsla;
 
@@ -20,28 +22,30 @@ pub enum SeriesKind {
 /// One channel prepared for charting.
 #[derive(Clone)]
 pub struct Series {
-    pub id: &'static str,
-    pub unit: &'static str,
+    pub id: String,
+    pub unit: String,
     pub color: Hsla,
     pub kind: SeriesKind,
     pub points: Arc<Vec<(f64, f64)>>,
+    pub source: ChannelSource,
 }
 
 impl Series {
     /// Format a value with the unit the chart shows.
     pub fn format(&self, value: f64, pace: bool) -> String {
-        match self.id {
+        match self.id.as_str() {
             "speed" if pace => format::pace(value),
             "speed" => format::speed(value),
             "altitude" | "grade" => format::elevation(value),
             "temperature" => format::one_decimal(value),
+            "hrv:rr" => format::one_decimal(value),
             _ => format::integer(value),
         }
     }
 
     /// Unit label shown next to the current value.
-    pub fn unit_label(&self, pace: bool) -> &'static str {
-        match self.id {
+    pub fn unit_label(&self, pace: bool) -> &str {
+        match self.id.as_str() {
             "speed" if pace => "/km",
             "speed" => "km/h",
             "altitude" => "m",
@@ -50,7 +54,8 @@ impl Series {
             "heart_rate" => "bpm",
             "power" => "W",
             "cadence" => "rpm",
-            _ => self.unit,
+            "hrv:rr" => "ms",
+            _ => self.unit.as_str(),
         }
     }
 }
@@ -128,6 +133,55 @@ impl ZoneData {
     }
 }
 
+/// Derived view of one FIT `session` message with its own record slice.
+#[derive(Clone)]
+pub struct SessionSegment {
+    pub index: usize,
+    pub sport: Sport,
+    pub sub_sport: Option<String>,
+    pub record_start: usize,
+    pub record_end: usize,
+    pub start_t: f64,
+    pub end_t: f64,
+    pub summary: Summary,
+    pub power_zones: Option<ZoneData>,
+    pub heart_rate_zones: Option<ZoneData>,
+    pub power_curve: Vec<BestEffort>,
+    pub intervals: Vec<Interval>,
+    pub track: Arc<Vec<TrackPoint>>,
+    pub track_bounds: Option<fitbox_core::geo::GeoBounds>,
+    pub metric_ranges: [(f64, f64); 4],
+    pub pace: bool,
+}
+
+impl SessionSegment {
+    pub fn metric_norm(&self, activity: &Activity, metric: MapMetric, index: usize) -> f64 {
+        let slot = MapMetric::ALL
+            .iter()
+            .position(|m| *m == metric)
+            .unwrap_or(0);
+        let (low, high) = self.metric_ranges[slot];
+        let Some(record) = activity.records.get(index) else {
+            return 0.5;
+        };
+        let Some(value) = metric.value(record) else {
+            return 0.5;
+        };
+        if !(high > low) {
+            return 0.5;
+        }
+        ((value - low) / (high - low)).clamp(0.0, 1.0)
+    }
+
+    pub fn metric_range(&self, metric: MapMetric) -> (f64, f64) {
+        let slot = MapMetric::ALL
+            .iter()
+            .position(|m| *m == metric)
+            .unwrap_or(0);
+        self.metric_ranges[slot]
+    }
+}
+
 /// An activity plus every derived series, computed once on load.
 pub struct Session {
     pub activity: Arc<Activity>,
@@ -137,6 +191,13 @@ pub struct Session {
     pub power_zones: Option<ZoneData>,
     pub heart_rate_zones: Option<ZoneData>,
     pub power_curve: Vec<BestEffort>,
+    /// Native, developer, HRV, and derived channels with coverage diagnostics.
+    pub channels: ChannelRegistry,
+    /// Explainable automatic or manually overridden work intervals.
+    pub intervals: Vec<Interval>,
+    /// Per-FIT-session views; one synthetic segment is provided when the file
+    /// does not declare session messages.
+    pub segments: Vec<SessionSegment>,
     pub track: Arc<Vec<TrackPoint>>,
     pub track_bounds: Option<fitbox_core::geo::GeoBounds>,
     /// Low and high values per map metric, used to normalise track colours.
@@ -151,6 +212,13 @@ impl Session {
         let athlete = Athlete::from_activity(&activity);
         let summary = metrics::summarize(&activity, &athlete);
         let records = &activity.records;
+        let channels = ChannelRegistry::build(&activity);
+        let source = |id: &str| {
+            channels
+                .channel(id)
+                .map(|channel| channel.source)
+                .unwrap_or(ChannelSource::Native)
+        };
 
         let mut chart_series = Vec::new();
         push_series(
@@ -159,6 +227,7 @@ impl Session {
             "m",
             theme::hex(theme::ALTITUDE),
             SeriesKind::Area,
+            source("altitude"),
             records,
             |r| r.altitude,
         );
@@ -168,6 +237,7 @@ impl Session {
             "m/s",
             theme::hex(theme::SPEED),
             SeriesKind::Line,
+            source("speed"),
             records,
             |r| r.speed,
         );
@@ -177,6 +247,7 @@ impl Session {
             "W",
             theme::hex(theme::POWER),
             SeriesKind::Line,
+            source("power"),
             records,
             |r| r.power,
         );
@@ -186,6 +257,7 @@ impl Session {
             "bpm",
             theme::hex(theme::HEART_RATE),
             SeriesKind::Line,
+            source("heart_rate"),
             records,
             |r| r.heart_rate,
         );
@@ -195,6 +267,7 @@ impl Session {
             "rpm",
             theme::hex(theme::CADENCE),
             SeriesKind::Line,
+            source("cadence"),
             records,
             |r| r.cadence,
         );
@@ -204,6 +277,7 @@ impl Session {
             "°C",
             theme::hex(theme::TEMPERATURE),
             SeriesKind::Line,
+            source("temperature"),
             records,
             |r| r.temperature,
         );
@@ -215,13 +289,16 @@ impl Session {
             .collect();
         if grade_points.len() >= 2 {
             chart_series.push(Series {
-                id: "grade",
-                unit: "%",
+                id: "grade".to_string(),
+                unit: "%".to_string(),
                 color: theme::hex(theme::GRADE),
                 kind: SeriesKind::Area,
                 points: Arc::new(grade_points),
+                source: ChannelSource::Derived,
             });
         }
+        append_developer_series(&mut chart_series, &activity, &channels);
+        append_hrv_series(&mut chart_series, &activity);
 
         let power_zones = athlete.ftp.filter(|_| activity.has_power()).map(|ftp| {
             let zones = metrics::power_zones(ftp);
@@ -233,16 +310,19 @@ impl Session {
                 total,
             }
         });
-        let heart_rate_zones = athlete.max_hr.filter(|_| activity.has_heart_rate()).map(|max| {
-            let zones = metrics::heart_rate_zones(max);
-            let seconds = metrics::time_in_zones(records, |r| r.heart_rate, &zones);
-            let total = seconds.iter().sum();
-            ZoneData {
-                zones,
-                seconds,
-                total,
-            }
-        });
+        let heart_rate_zones = athlete
+            .max_hr
+            .filter(|_| activity.has_heart_rate())
+            .map(|max| {
+                let zones = metrics::heart_rate_zones(max);
+                let seconds = metrics::time_in_zones(records, |r| r.heart_rate, &zones);
+                let total = seconds.iter().sum();
+                ZoneData {
+                    zones,
+                    seconds,
+                    total,
+                }
+            });
 
         let track: Vec<TrackPoint> = records
             .iter()
@@ -267,6 +347,8 @@ impl Session {
 
         let metric_ranges = MapMetric::ALL.map(|metric| percentile_range(records, metric));
         let power_curve = metrics::power_curve(records);
+        let intervals = detect_intervals_in_records(records, athlete.ftp, athlete.max_hr);
+        let segments = build_segments(&activity, &athlete);
 
         let duration = activity.elapsed_time();
         Session {
@@ -277,6 +359,9 @@ impl Session {
             power_zones,
             heart_rate_zones,
             power_curve,
+            channels,
+            intervals,
+            segments,
             track: Arc::new(track),
             track_bounds,
             metric_ranges,
@@ -331,6 +416,11 @@ impl Session {
         self.metric_ranges[slot]
     }
 
+    /// Selected FIT session view, when the UI is scoped to one segment.
+    pub fn segment(&self, index: usize) -> Option<&SessionSegment> {
+        self.segments.get(index)
+    }
+
     /// Title shown in the sidebar and header.
     pub fn title(&self) -> String {
         self.activity.file_name.clone()
@@ -344,18 +434,233 @@ fn push_series(
     unit: &'static str,
     color: Hsla,
     kind: SeriesKind,
+    source: ChannelSource,
     records: &[Record],
     value: impl Fn(&Record) -> Option<f64>,
 ) {
     let points = series::extract(records, value);
     if points.len() >= 2 {
         out.push(Series {
-            id,
-            unit,
+            id: id.to_string(),
+            unit: unit.to_string(),
             color,
             kind,
             points: Arc::new(points),
+            source,
         });
+    }
+}
+
+fn append_developer_series(out: &mut Vec<Series>, activity: &Activity, channels: &ChannelRegistry) {
+    const COLORS: [u32; 6] = [0xA78BFA, 0xF472B6, 0x60A5FA, 0x2DD4BF, 0xFBBF24, 0xFB7185];
+    let developers: Vec<_> = channels
+        .channels
+        .iter()
+        .filter(|channel| channel.source == ChannelSource::Developer && channel.sample_count >= 2)
+        .collect();
+    for (position, channel) in developers.into_iter().enumerate() {
+        let points: Vec<(f64, f64)> = activity
+            .records
+            .iter()
+            .filter_map(|record| {
+                let sample = record.developer_fields.iter().find(|sample| {
+                    sample.name == channel.name
+                        && match (sample.developer_data_index, channel.developer_data_index) {
+                            (Some(sample_index), Some(channel_index)) => {
+                                sample_index == channel_index
+                            }
+                            _ => true,
+                        }
+                        && match (
+                            sample.field_definition_number,
+                            channel.field_definition_number,
+                        ) {
+                            (Some(sample_number), Some(channel_number)) => {
+                                sample_number == channel_number
+                            }
+                            _ => true,
+                        }
+                })?;
+                sample.value.is_finite().then_some((record.t, sample.value))
+            })
+            .collect();
+        if points.len() >= 2 {
+            out.push(Series {
+                id: channel.id.clone(),
+                unit: channel.unit.clone(),
+                color: theme::hex(COLORS[position % COLORS.len()]),
+                kind: SeriesKind::Line,
+                points: Arc::new(points),
+                source: ChannelSource::Developer,
+            });
+        }
+    }
+}
+
+fn append_hrv_series(out: &mut Vec<Series>, activity: &Activity) {
+    let mut points = Vec::new();
+    for sample in &activity.hrv_samples {
+        let Some(message_t) = sample.t else {
+            continue;
+        };
+        let intervals: Vec<f64> = sample
+            .rr_intervals
+            .iter()
+            .copied()
+            .filter(|seconds| seconds.is_finite() && *seconds >= 0.2 && *seconds <= 10.0)
+            .collect();
+        if intervals.is_empty() {
+            continue;
+        }
+        // FIT HRV messages timestamp the end of a short RR block. Expand the
+        // block backwards so every RR interval has a truthful clock position.
+        let mut cursor = message_t - intervals.iter().sum::<f64>();
+        for seconds in intervals {
+            cursor += seconds;
+            points.push((cursor, seconds * 1000.0));
+        }
+    }
+    points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    if points.len() >= 2 {
+        out.push(Series {
+            id: "hrv:rr".to_string(),
+            unit: "ms".to_string(),
+            color: theme::hex(0xF472B6),
+            kind: SeriesKind::Line,
+            points: Arc::new(points),
+            source: ChannelSource::Hrv,
+        });
+    }
+}
+
+fn build_segments(activity: &Activity, athlete: &Athlete) -> Vec<SessionSegment> {
+    let total = activity.records.len();
+    if activity.sessions.is_empty() {
+        return vec![build_segment(
+            activity,
+            athlete,
+            0,
+            activity.sport,
+            activity.sub_sport.clone(),
+            0,
+            total,
+            activity.session.as_ref(),
+        )];
+    }
+    activity
+        .sessions
+        .iter()
+        .enumerate()
+        .map(|(index, session)| {
+            let start = session.record_start.min(total);
+            let end = session.record_end.min(total).max(start);
+            let sport = session
+                .sport
+                .as_deref()
+                .map(Sport::from_fit_name)
+                .unwrap_or(activity.sport);
+            build_segment(
+                activity,
+                athlete,
+                index,
+                sport,
+                session
+                    .sub_sport
+                    .clone()
+                    .or_else(|| activity.sub_sport.clone()),
+                start,
+                end,
+                Some(session),
+            )
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_segment(
+    activity: &Activity,
+    athlete: &Athlete,
+    index: usize,
+    sport: Sport,
+    sub_sport: Option<String>,
+    record_start: usize,
+    record_end: usize,
+    session: Option<&fitbox_core::model::Session>,
+) -> SessionSegment {
+    let records = &activity.records[record_start..record_end];
+    let summary = metrics::summarize_slice(records, session, athlete);
+    let has_power = records.iter().any(|record| record.power.is_some());
+    let has_heart_rate = records.iter().any(|record| record.heart_rate.is_some());
+    let power_zones = athlete.ftp.filter(|_| has_power).map(|ftp| {
+        let zones = metrics::power_zones(ftp);
+        let seconds = metrics::time_in_zones(records, |record| record.power, &zones);
+        let total = seconds.iter().sum();
+        ZoneData {
+            zones,
+            seconds,
+            total,
+        }
+    });
+    let heart_rate_zones = athlete.max_hr.filter(|_| has_heart_rate).map(|max| {
+        let zones = metrics::heart_rate_zones(max);
+        let seconds = metrics::time_in_zones(records, |record| record.heart_rate, &zones);
+        let total = seconds.iter().sum();
+        ZoneData {
+            zones,
+            seconds,
+            total,
+        }
+    });
+    let track: Vec<TrackPoint> = records
+        .iter()
+        .enumerate()
+        .filter_map(|(offset, record)| {
+            let lat = record.lat?;
+            let lon = record.lon?;
+            if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
+                return None;
+            }
+            Some(TrackPoint {
+                lat,
+                lon,
+                t: record.t,
+                index: record_start + offset,
+            })
+        })
+        .collect();
+    let track_bounds = fitbox_core::geo::GeoBounds::from_points(
+        &track
+            .iter()
+            .map(|point| (point.lat, point.lon))
+            .collect::<Vec<_>>(),
+    );
+    let start_t = records
+        .first()
+        .map(|record| record.t)
+        .or_else(|| session.map(|value| value.start_t))
+        .unwrap_or(0.0);
+    let end_t = records
+        .last()
+        .map(|record| record.t)
+        .or_else(|| session.map(|value| value.end_t))
+        .unwrap_or(start_t);
+    SessionSegment {
+        index,
+        sport,
+        sub_sport,
+        record_start,
+        record_end,
+        start_t,
+        end_t,
+        summary,
+        power_zones,
+        heart_rate_zones,
+        power_curve: metrics::power_curve(records),
+        intervals: detect_intervals_in_records(records, athlete.ftp, athlete.max_hr),
+        track: Arc::new(track),
+        track_bounds,
+        metric_ranges: MapMetric::ALL.map(|metric| percentile_range(records, metric)),
+        pace: sport.prefers_pace(),
     }
 }
 

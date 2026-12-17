@@ -35,17 +35,28 @@ pub struct TileSource {
     pub fallback_url_template: Option<String>,
     pub cache_dir: PathBuf,
     pub user_agent: String,
+    /// Highest zoom at which the primary source can return real map detail.
+    /// Providers often answer unsupported zooms with a placeholder image, so
+    /// the map must cap interaction before requesting those tiles.
+    pub max_zoom: u32,
 }
 
 impl TileSource {
-    /// Public OpenStreetMap raster tiles. No API key is required.
+    /// Public dark raster tiles. No API key is required.
     ///
-    /// Set `FITBOX_TILE_URL` to override the template with another XYZ source.
-    /// Use a dedicated cache directory so responses from retired providers are
-    /// never mixed with the current tiles.
+    /// Esri's World Dark Gray Base is the primary provider so the route stays
+    /// readable on a restrained dark canvas. Standard OpenStreetMap raster
+    /// tiles remain a no-key fallback. Set `FITBOX_TILE_URL` to override the
+    /// primary template with another XYZ source. A dedicated cache directory
+    /// keeps responses from retired providers out of the current cache.
     pub fn public_default() -> TileSource {
-        let url_template = std::env::var("FITBOX_TILE_URL").unwrap_or_else(|_| {
-            "http://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}"
+        let override_url = std::env::var("FITBOX_TILE_URL").ok();
+        // Esri's Dark Gray base returns real detail through z16 and a
+        // "Map data not yet available" placeholder at z17+. Standard OSM
+        // supports deeper zooms, so explicit overrides keep the wider cap.
+        let max_zoom = if override_url.is_some() { 19 } else { 16 };
+        let url_template = override_url.unwrap_or_else(|| {
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
                 .to_string()
         });
         TileSource {
@@ -53,8 +64,10 @@ impl TileSource {
             fallback_url_template: Some(
                 "https://tile.openstreetmap.org/{z}/{x}/{y}.png".to_string(),
             ),
-            cache_dir: cache_root().join("tiles-public-v3"),
-            user_agent: "FitBox/0.1 (desktop FIT analysis; https://github.com/faaccy/FitBox)".to_string(),
+            cache_dir: cache_root().join("tiles-esri-dark-v1"),
+            user_agent: "FitBox/0.1 (desktop FIT analysis; https://github.com/faaccy/FitBox)"
+                .to_string(),
+            max_zoom,
         }
     }
 
@@ -99,7 +112,9 @@ impl TileSource {
             .body_mut()
             .read_to_vec()
             .map_err(|e| TileError::Http(e.to_string()))?;
-        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+        let is_jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+        if !is_png && !is_jpeg {
             return Err(TileError::InvalidImage);
         }
         Ok(bytes)
@@ -137,4 +152,24 @@ pub fn cache_root() -> PathBuf {
         .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from))
         .unwrap_or_else(std::env::temp_dir)
         .join("FitBox")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_source_is_keyless_dark_with_osm_fallback() {
+        let source = TileSource::public_default();
+        assert!(source
+            .fallback_url_template
+            .as_deref()
+            .is_some_and(|url| url.starts_with("https://tile.openstreetmap.org/")));
+        assert!(source.cache_dir.ends_with("tiles-esri-dark-v1"));
+        if std::env::var_os("FITBOX_TILE_URL").is_none() {
+            assert!(source.url_template.contains("World_Dark_Gray_Base"));
+            assert!(source.url_template.contains("/{z}/{y}/{x}"));
+            assert_eq!(source.max_zoom, 16, "Esri placeholder tiles start at z17");
+        }
+    }
 }

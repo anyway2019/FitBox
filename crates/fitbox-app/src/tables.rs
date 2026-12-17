@@ -40,9 +40,15 @@ impl RawDelegate {
             rows,
             columns: vec![
                 Column::new("message", "#").width(70.).sortable(),
-                Column::new("kind", i18n::tr(language, "消息类型", "Message type")).width(150.).sortable(),
-                Column::new("field", i18n::tr(language, "字段", "Field")).width(220.).sortable(),
-                Column::new("value", i18n::tr(language, "值", "Value")).width(380.).sortable(),
+                Column::new("kind", i18n::tr(language, "消息类型", "Message type"))
+                    .width(150.)
+                    .sortable(),
+                Column::new("field", i18n::tr(language, "字段", "Field"))
+                    .width(220.)
+                    .sortable(),
+                Column::new("value", i18n::tr(language, "值", "Value"))
+                    .width(380.)
+                    .sortable(),
             ],
             sort_column: 0,
             sort_order: ColumnSort::Ascending,

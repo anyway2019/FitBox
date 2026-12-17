@@ -9,8 +9,8 @@ use fitbox_core::metrics::{self, Athlete, ValueSource};
 use fitbox_core::model::Sport;
 use fitbox_core::series;
 use fitbox_core::synth::{
-    self, altitude, distance, i8v, sample_file, seconds, speed, timestamp, u16v, u8v, Base,
-    FieldDef, SampleOptions, SampleSport, Writer,
+    self, altitude, distance, i8v, sample_file, sample_file_without_laps, seconds, speed,
+    timestamp, u16v, u8v, Base, FieldDef, SampleOptions, SampleSport, Writer,
 };
 use fitbox_core::{parse_activity, Activity};
 
@@ -267,7 +267,10 @@ fn derives_distance_and_speed_when_absent() {
     let derived = last.distance.expect("derived distance");
     // 599 steps of 0.0001 degrees in both latitude and longitude near 31
     // degrees north: about 6.7 km north and 5.7 km east.
-    assert!(derived > 8_000.0 && derived < 9_500.0, "distance was {derived}");
+    assert!(
+        derived > 8_000.0 && derived < 9_500.0,
+        "distance was {derived}"
+    );
     assert!(last.speed.expect("derived speed") > 8.0);
 }
 
@@ -295,6 +298,18 @@ fn sample_ride_is_realistic() {
     assert!(summary.ascent > 100.0);
     let np = summary.normalized_power.expect("NP");
     assert!(np > 170.0 && np < 240.0, "NP was {np}");
+}
+
+#[test]
+fn sample_without_laps_keeps_records_and_session() {
+    let bytes = sample_file_without_laps(SampleOptions {
+        sport: SampleSport::Run,
+        start_unix: START_UNIX,
+    });
+    let activity = parse_activity("sample-no-laps.fit".to_string(), &bytes).expect("sample parses");
+    assert_eq!(activity.records.len(), 2400);
+    assert!(activity.laps.is_empty());
+    assert!(activity.session.is_some());
 }
 
 #[test]

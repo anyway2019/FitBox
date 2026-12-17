@@ -34,6 +34,7 @@ pub enum Base {
     Enum,
     Sint8,
     Uint8,
+    String,
     Uint16,
     Uint32,
     Sint32,
@@ -45,15 +46,16 @@ impl Base {
             Base::Enum => 0x00,
             Base::Sint8 => 0x01,
             Base::Uint8 => 0x02,
+            Base::String => 0x07,
             Base::Uint16 => 0x84,
             Base::Uint32 => 0x86,
             Base::Sint32 => 0x85,
         }
     }
 
-    fn size(self) -> u8 {
+    const fn size(self) -> u8 {
         match self {
-            Base::Enum | Base::Sint8 | Base::Uint8 => 1,
+            Base::Enum | Base::Sint8 | Base::Uint8 | Base::String => 1,
             Base::Uint16 => 2,
             Base::Uint32 | Base::Sint32 => 4,
         }
@@ -65,25 +67,64 @@ impl Base {
 pub struct FieldDef {
     pub num: u8,
     pub base: Base,
+    size: u8,
 }
 
 impl FieldDef {
     pub const fn new(num: u8, base: Base) -> FieldDef {
-        FieldDef { num, base }
+        FieldDef {
+            num,
+            base,
+            size: base.size(),
+        }
+    }
+
+    /// A fixed-size field, used for strings and inline arrays.
+    pub const fn sized(num: u8, base: Base, size: u8) -> FieldDef {
+        FieldDef { num, base, size }
+    }
+}
+
+/// One developer field entry appended to a definition message.
+#[derive(Debug, Clone, Copy)]
+pub struct DevFieldDef {
+    pub num: u8,
+    pub size: u8,
+    pub developer_data_index: u8,
+}
+
+impl DevFieldDef {
+    pub const fn new(num: u8, size: u8, developer_data_index: u8) -> DevFieldDef {
+        DevFieldDef {
+            num,
+            size,
+            developer_data_index,
+        }
     }
 }
 
 /// Global message numbers used by the writer.
 pub mod mesg {
+    pub const FILE_ID: u16 = 0;
     pub const SESSION: u16 = 18;
     pub const LAP: u16 = 19;
     pub const RECORD: u16 = 20;
+    pub const EVENT: u16 = 21;
+    pub const HRV: u16 = 78;
+    pub const FIELD_DESCRIPTION: u16 = 206;
+    pub const DEVELOPER_DATA_ID: u16 = 207;
 }
 
 /// Incremental FIT file writer.
+struct LocalDef {
+    local: u8,
+    native_count: usize,
+    developer_count: usize,
+}
+
 pub struct Writer {
     data: Vec<u8>,
-    locals: HashMap<u16, (u8, usize)>,
+    locals: HashMap<u16, LocalDef>,
     next_local: u8,
 }
 
@@ -104,30 +145,79 @@ impl Writer {
 
     /// Emit a definition message for a global message number.
     pub fn define(&mut self, global: u16, fields: &[FieldDef]) {
+        self.define_with_developer(global, fields, &[]);
+    }
+
+    /// Define a message that also carries developer fields.
+    pub fn define_with_developer(
+        &mut self,
+        global: u16,
+        fields: &[FieldDef],
+        developer_fields: &[DevFieldDef],
+    ) {
         let local = self.next_local;
         self.next_local += 1;
-        self.data.push(0x40 | local);
+        let header = if developer_fields.is_empty() {
+            0x40 | local
+        } else {
+            0x60 | local
+        };
+        self.data.push(header);
         self.data.push(0);
         self.data.push(0); // little endian
         self.data.extend_from_slice(&global.to_le_bytes());
         self.data.push(fields.len() as u8);
         for field in fields {
             self.data.push(field.num);
-            self.data.push(field.base.size());
+            self.data.push(field.size);
             self.data.push(field.base.code());
         }
-        self.locals.insert(global, (local, fields.len()));
+        if !developer_fields.is_empty() {
+            self.data.push(developer_fields.len() as u8);
+            for field in developer_fields {
+                self.data.push(field.num);
+                self.data.push(field.size);
+                self.data.push(field.developer_data_index);
+            }
+        }
+        self.locals.insert(
+            global,
+            LocalDef {
+                local,
+                native_count: fields.len(),
+                developer_count: developer_fields.len(),
+            },
+        );
     }
 
     /// Emit a data message; the global number must already be defined.
     pub fn write(&mut self, global: u16, values: &[Vec<u8>]) {
-        let (local, count) = *self
+        self.write_with_developer(global, values, &[]);
+    }
+
+    /// Emit a data message with native followed by developer field values.
+    pub fn write_with_developer(
+        &mut self,
+        global: u16,
+        values: &[Vec<u8>],
+        developer_values: &[Vec<u8>],
+    ) {
+        let definition = self
             .locals
             .get(&global)
             .expect("definition must be written first");
-        assert_eq!(values.len(), count, "value count must match the definition");
-        self.data.push(local);
-        for value in values {
+        assert_eq!(
+            values.len(),
+            definition.native_count,
+            "value count must match the definition"
+        );
+        assert_eq!(
+            developer_values.len(),
+            definition.developer_count,
+            "developer value count must match the definition"
+        );
+        self.data.push(definition.local);
+        for value in values.iter().chain(developer_values) {
             self.data.extend_from_slice(value);
         }
     }
@@ -164,6 +254,25 @@ pub fn u16v(v: u16) -> Vec<u8> {
 
 pub fn u32v(v: u32) -> Vec<u8> {
     v.to_le_bytes().to_vec()
+}
+
+/// Fixed-size UTF-8/ASCII string field, zero-padded.
+pub fn stringv(text: &str, size: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; size];
+    let source = text.as_bytes();
+    let copy_len = source.len().min(size);
+    bytes[..copy_len].copy_from_slice(&source[..copy_len]);
+    bytes
+}
+
+/// Array of scaled little-endian `UInt16` values.
+pub fn u16_values(values: &[f64], scale: f64) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(values.len() * 2);
+    for value in values {
+        let scaled = (value * scale).round().clamp(0.0, u16::MAX as f64) as u16;
+        bytes.extend_from_slice(&scaled.to_le_bytes());
+    }
+    bytes
 }
 
 pub fn i32v(v: i32) -> Vec<u8> {
@@ -232,10 +341,22 @@ fn wobble(i: u64, salt: u64) -> f64 {
     (x - x.floor()) * 2.0 - 1.0
 }
 
-/// Build a realistic sample FIT file.
+/// Build a realistic sample FIT file, including the generated lap messages.
 pub fn sample_file(options: SampleOptions) -> Vec<u8> {
-    use Base::{Enum, Sint8, Sint32, Uint16, Uint32, Uint8};
+    sample_file_with_laps(options, true)
+}
+
+/// Build a realistic sample FIT file without lap messages.
+///
+/// Used by the smoke-test suite and empty-state checks so a session can still
+/// contain records, GPS, heart rate, and a summary without inventing laps.
+pub fn sample_file_without_laps(options: SampleOptions) -> Vec<u8> {
+    sample_file_with_laps(options, false)
+}
+
+fn sample_file_with_laps(options: SampleOptions, write_laps: bool) -> Vec<u8> {
     use mesg::{LAP, RECORD, SESSION};
+    use Base::{Enum, Sint32, Sint8, Uint16, Uint32, Uint8};
 
     let ride = options.sport == SampleSport::Ride;
     let total = if ride { 3600u64 } else { 2400u64 };
@@ -347,7 +468,11 @@ pub fn sample_file(options: SampleOptions) -> Vec<u8> {
         heading += 0.002 * (t / 300.0).sin();
         lat += (speed_ms / 6_371_000.0).to_degrees() * heading.cos();
         lon += (speed_ms / 6_371_000.0).to_degrees() * heading.sin() / lat.to_radians().cos();
-        calories += if ride { power / 1000.0 * 1.1 } else { speed_ms * 0.045 };
+        calories += if ride {
+            power / 1000.0 * 1.1
+        } else {
+            speed_ms * 0.045
+        };
 
         writer.write(
             RECORD,
@@ -372,7 +497,7 @@ pub fn sample_file(options: SampleOptions) -> Vec<u8> {
         );
 
         let is_last = i + 1 == total;
-        if (i + 1 - lap_start) >= lap_every || is_last {
+        if write_laps && ((i + 1 - lap_start) >= lap_every || is_last) {
             let lap_end = i;
             writer.write(
                 LAP,

@@ -15,7 +15,7 @@ fitbox-core = { path = "../fitbox-core" }
 chrono.workspace = true
 gpui-kit = "0.13"
 # Same major version as the GPUI runtime, whose RenderImage stores BGRA frames.
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rfd = "0.18"
 
 [target.'cfg(windows)'.build-dependencies]

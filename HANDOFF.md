@@ -1,245 +1,376 @@
-# FitBox Rust 重构 · 交接文档
+# FitBox 工程交接与上下文锚点
 
-> 最后更新：2026-12-11　　工作区：`D:\fork\FitBox`
+> 最后更新：2026-12-18
+> 工作区：`D:\fork\FitBox`
+> 分支 / 基线：`main` / `4230c83 feat: release FitBox 0.1.2 with bilingual UI`
+> 本文件是长任务的**唯一持久事实源**。进入新上下文或上下文压缩恢复后，先读 `AGENTS.md` 与本文件，再决定下一步；不要从旧聊天记录猜当前状态。
 
-## 0. 最新进度（2026-12-11）
+---
 
-- `fitbox-app` 已通过 `cargo build -p fitbox-app`，零错误、零警告。
-- 全 workspace 测试通过：内核 10/10 单测 + 1 doctest。
-- UI 已从“左侧大侧栏 + 指标卡平铺”改为顶部品牌栏 + 横向活动切换 + 全宽内容区。
-- 概览页改为非对称 Bento：左侧地图主视觉，右侧紧凑活动指标；下方为联动趋势与区间分布。
-- 数据分析页统一为全宽图表工作区，并加卡片化容器与更轻的标签栏。
-- 正在实机校准地图：当前 Map 页能看到底色/瓦片占位，但轨迹未显示；已在 Map 页标题加入定位点数量，下一步先确认 `Session.track` 是否有数据，再修地图投影/绘制。
-- 本轮最后一次 GUI 检查因用户按 Esc 中止 Computer Use，下一次继续时直接启动最新 `target\debug\fitbox.exe` 检查顶栏版布局。
+## 0. 新上下文恢复顺序（必须）
 
-## 1. 任务背景
+1. 读 `AGENTS.md` 和本文件。
+2. 执行 `git status --short` 与 `git log -1 --oneline`，确认工作树和基线没有变化。
+3. 查看 §3「当前唯一活动任务」；不要同时切换成发布、重构或产品设计任务。
+4. 需要核对需求时，再读 `docs/product/FITBOX_PRODUCT_PLAN.md`、`FITBOX_FIT_EXPERT_NOTES.md`、`FITBOX_DESIGN_SPEC.md`。
+5. 每个工作块完成后，立即更新本文件的 §2、§3、§7；验证结果必须附命令和观察事实。
 
-把原 React + Vite + `@garmin-fit/sdk` 的 FIT 文件查看工具重写为 **Rust 原生桌面应用**，
-技术路线参考 [Argus](https://github.com/Ray-lea/Argus)（Rust + GPUI Kit，AGPL-3.0-or-later）：
+---
 
-- **只借鉴其架构分层与视觉思路，全部代码自写**，未复制 Argus 任何源码，因此不受 AGPL 传染。
-- 交互与图表丰富度对标 **Strava 运动分析** 与 **Zwift** 的表现方式；
-- 界面为 GPUI Kit 原生桌面（非 WebView），图表全部 canvas 自绘，无 JS 运行时。
+## 1. 目标、验收标准与边界
 
-## 2. 当前状态一览
+### 1.1 产品总目标
 
-| 模块 | 状态 | 说明 |
+把 FitBox 做成 **本地优先、可信、可解释、可比较的专业 FIT 运动分析桌面工作台**：
+
+- 原生 Rust + GPUI Kit 桌面应用，不是 WebView；历史 `src/` React/Vite 项目保留不动。
+- 所有 FIT 信息尽可能可探索、可联动、可解释，而不是只做固定指标卡。
+- 视觉继续保持 AE 式深色扁平工作台：顶部项目栏 + 左侧活动/上传区 + 右侧概览 + 底部分析与时间轴。
+- 默认中文，支持英文切换；保留中文 README 默认、英文 README 链接。
+- 地图使用无需 API Key 的公共瓦片源；网络失败时可降级，不出现付费 Key 水印。
+
+### 1.2 当前阶段目标（Milestone 0.3 · Insight Foundation）
+
+把产品方案中的 P0 能力真正落到工程中，并修复发布后用户指出的体验问题：
+
+1. 通用通道注册表（native + developer fields），开发者字段按唯一身份区分。
+2. 多 Session、Event、Lap、SubSport 语义正确；不把数值枚举直接暴露给用户。
+3. HRV 独立轨道，不强行混进逐秒 record。
+4. 自动区间检测、解释、置信度、手动编辑。
+5. 多活动四通道对比、归一化、差值、最大差异窗口。
+6. 功率-时长曲线、洞察卡、事件时间线、区间横向柱状图。
+7. 地图：无 Key 深色瓦片、完整轨迹、自动 fit、手动缩放不被 resize 覆盖。
+8. 全量信息可视化：数据页、事件、原始消息、开发者字段、健康/字段覆盖。
+
+### 1.3 用户本轮明确指令
+
+- 用户已要求产品方案、原型图、设计稿；交付物已保存到 `docs/`、`design/`，不删除。
+- 用户首轮工程指令：**“直接进入工程实现吧”**；随后要求继续并完成 P0。
+- 最新授权：**“commit一版本然后继续推进下去，每一个里程都commit一次然后到最后”**。
+- 执行方式：先提交已验证的 Milestone 0.3；再按产品路线图依次完成 Milestone 0.4 与 0.5，每个可验收里程碑提交一次。
+- 用户仍**未授权** `git push`、创建 GitHub Release 或删除历史 React 项目；这些必须等用户再次明确要求。
+
+### 1.4 本轮完成定义（DoD）
+
+- `cargo test -p fitbox-core` 全绿，包含新增 Event/Lap/SubSport 与 tiles 单测。
+- `cargo check -p fitbox-app`、`cargo build -p fitbox-app` 通过。
+- 实机验证：
+  - Overview 地图完整显示轨迹并被合适 zoom 框住。
+  - Map 页全宽/全高自适应，不出现左上角孤岛或右侧黑块。
+  - 拖拽 pan、滚轮 zoom、`重置缩放` 行为正确，面板 resize 后保持手动视图。
+  - `smoke-multisport.fit` 的 All/S1/S2 分别显示 4/2/2 圈；`smoke-run.fit` 显示 Laps 空状态。
+  - Data 页事件显示 `timer/start`、`lap/marker`、`timer/stop`，不显示裸数字。
+  - 中英文切换后 Map、Laps、Data、健康详情无残留硬编码。
+- 不修改原始 FIT；缺失字段显示 `--`/无数据，不补 0；来源标签和产品不变量保持。
+
+---
+
+## 2. 最新状态快照（2026-12-18 · P0 已验证）
+
+### 2.1 工作树状态
+
+- HEAD：`4230c83 feat: release FitBox 0.1.2 with bilingual UI`
+- 用户已授权按里程碑提交；提交前当前改动为 Milestone 0.3 候选提交，未 push / 未 release。
+- 工作树处于“代码与实机验证完成、等待用户验收”的脏状态；文件清单见 §4。
+- 最近一次实机进程：`target\debug\fitbox.exe`，PID `30168`，已加载 `smoke-multisport.fit`、`smoke-ride.fit`、`smoke-run.fit`。
+- 最终构建验证已完成，本轮没有已知阻塞项。
+
+### 2.2 已完成并有代码落地的能力
+
+| 模块 | 状态 | 证据 / 说明 |
 |---|---|---|
-| `crates/fitbox-core` | ✅ 已验证 | 编译通过，`cargo test -p fitbox-core` **10/10 单测 + 1 doctest 全绿** |
-| `crates/fitbox-app` | 🟡 源码完成，**编译已打通到我们的代码** | 7 个源文件、约 2744 行；GPUI 全链路就绪，当前剩 **33 个自身代码错误**（见 §6.3），已按用户要求暂停 |
-| 原 JS 项目 | ⚪ 原样保留 | `src/`、`package.json`、`vite.config.js` 未改动，删除需用户批准 |
+| 通用通道注册表 | ✅ 已验证 | `channels.rs`，开发者字段身份 `dev:<index>:<field>:<name>`；Data 页显示 Native/Developer/HRV 来源 |
+| 开发者字段稳定排序 | ✅ 已验证 | `parse.rs` 按 `(index, field, name)` 排序；foundation 测试通过 |
+| HRV 独立轨道 | ✅ 已验证 | HRV RR 数组与逐秒 record 分离；Overview/Data 显示 RR、SDNN、RMSSD 摘要 |
+| 多 Session / scope 过滤 | ✅ 已验证 | Session 分段贯穿指标、图表、地图、Laps、Events；S1/S2 切换正常 |
+| Event / Lap / SubSport 语义 | ✅ 已验证 | 枚举映射为 `timer/start`、`lap/marker`、`timer/stop`、`distance`/`manual`、`trail`/`road` |
+| 原生 Lap 与自动区间区分 | ✅ 已实现 | `resolve_laps()` 只接受原生 LAP；无 LAP 的文件返回空 Laps 并显示空状态卡片 |
+| 自动区间检测与编辑 | ✅ 已验证 | `intervals.rs`，带解释、置信度与手动覆盖；不混入 `Activity::laps` |
+| 四通道多活动对比 | ✅ 已验证 | `compare.rs` + Compare 页，归一化、差值、最大差异窗口、A/B 准星；4 个测试通过 |
+| PDC / 洞察卡 / 区间柱状图 | ✅ 已验证 | Overview 洞察卡可跳转；PDC 与横向区间柱状图可显示 |
+| 地图与无 Key 瓦片 | ✅ 已验证 | Esri 深色主源 + OSM fallback；Canvas 统一绘制瓦片与轨迹；短路线 z16 真实底图 |
+| 地图交互 | ✅ 已验证 | 自动 fit、pan、滚轮 zoom、`重置缩放`、手动视图在窗口 resize 后保持 |
+| 瓦片缩放上限 | ✅ 已修复 | Esri z17 返回占位图；`TileSource.max_zoom = 16`，fit 与手动 zoom 均封顶，避免缓存占位图 |
+| Overview 分隔线 | ✅ 已验证 | 向上拖到 min 300 不塌陷；向下拖地图自适应变大；越过 10px handle 仍可拖动与释放 |
+| 极窄 Overview 自适应 | ✅ 已修复 | top height < 344 时指标字号/间距进入 compact 模式，300 高度下 2×2 指标不裁切 |
+| 双语 UI | ✅ 已验证 | 中英切换覆盖 Map、Laps 空状态、Data 事件类别、健康 issue、图表 `No data` 与括号格式 |
 
-## 3. 构建环境（重点：没有管理员权限怎么办）
+### 2.3 本轮最终验证证据
 
-### 3.1 现状
+命令均在 PowerShell 加载 `. .\scripts\vsenv.ps1` 后执行，全部通过：
 
-这台机器**只有 VS 2022，没有 Windows SDK**（`C:\Program Files (x86)\Windows Kits` 下只有 8.1 的 References），
-所以 `link.exe` 报 `LNK1181: 无法打开输入文件 kernel32.lib`。会话非管理员，装 SDK 会触发 UAC。
-
-### 3.2 已采用的免管理员方案
-
-从 NuGet 拉取微软官方的 Windows SDK C++ 包（免安装、免管理员）：
-
+```powershell
+cargo fmt --all
+git diff --check
+cargo check -p fitbox-app
+cargo test -p fitbox-core
+cargo build -p fitbox-app
+cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 ```
-Microsoft.Windows.SDK.CPP        10.0.26100.4948   # 头文件 + 工具（rc.exe/mt.exe）
-Microsoft.Windows.SDK.CPP.x64    10.0.26100.4948   # x64 导入库（461 个 .lib，含 kernel32.lib）
+
+测试结果：
+
+- `fitbox-core` 单元测试：1 通过（tiles 默认源与 fallback、`max_zoom=16`）。
+- `compare`：4 通过。
+- `fit_file`：11 通过（新增无 LAP 文件保留 records/session 且 `laps.is_empty()`）。
+- `foundation`：10 通过。
+- doctest：1 通过。
+
+最终构建实机观察（PID 30168）：
+
+- Overview 轨迹完整，起点/终点/计圈点与速度着色正常；点击轨迹后 white cursor 与下方图表准星、readout 同步。
+- Map 页全宽全高铺满；S2 短路线 fit 为 `zoom 16`，底图是真实街区，不再出现 “Map data not yet available”。
+- 连续滚轮放大被封顶在 `zoom 16`；手动缩到 `zoom 14` 后最大化窗口仍保持 `zoom 14`，地图自动拼齐瓦片。
+- Map 页拖拽 pan 后右上出现 `重置缩放`；点击后轨迹重新完整 fit。
+- Overview splitter：向上拖至 300px 时地图仍可用且右侧 2×2 指标不裁切；向下拖时地图明显增大，下方时间轴仍可滚动访问。
+- `smoke-run.fit`（无 LAP）在 Laps 页显示空状态卡片；英文为 “No laps in this range”。
+- `smoke-multisport.fit` Laps：All 4 圈、S1 2 圈、S2 2 圈；Data All 6 个事件、S2 过滤为 3 个事件，显示 `timer/start`、`lap/marker`、`timer/stop`。
+- 中英切换后 Map、Laps、Data 与健康提示正常；未发现本轮涉及的硬编码中文残留。
+
+---
+
+## 3. 当前唯一活动任务：提交 Milestone 0.3，随后进入 Milestone 0.4
+
+### 3.1 完成状态
+
+- Milestone 0.3 工程实现与实机验收已完成，§7 验收项全部勾选；作为首个独立里程碑提交。
+- 提交后不停止：按用户要求继续推进 Milestone 0.4、Milestone 0.5；每个里程碑完成验证后单独 commit。
+- 当前进程保持打开，方便用户直接检查最终界面。
+
+### 3.2 关键语义决定（后续不要回退）
+
+- **Lap 只来自 FIT 原生 `lap` 消息。**
+  - `parse.rs::resolve_laps()` 在 `pending.is_empty()` 时直接返回空，不再合成伪 lap。
+  - `metrics::auto_lap_ranges()` 仍保留为公共工具，但解析器不调用它；未来若要展示“自动分段”，必须以 Derived 来源单独呈现。
+  - `make_smoke.rs` 中 `smoke-run.fit` 使用 `sample_file_without_laps()`，用于保证 Laps 空状态可验证。
+- **地图缩放必须服从瓦片源上限。**
+  - 默认 Esri `World_Dark_Gray_Base` 的 z17 是服务器占位图，`TileSource.max_zoom` 设为 16；`fit_zoom` 与 `zoom_by` 都使用该上限。
+  - 设置 `FITBOX_TILE_URL` 覆盖源时上限放宽到 19；OSM fallback 仍保留。
+- **Overview splitter 的最小高度 300px 是产品布局约束。**
+  - 高度低于 344px 时，右侧距离/2×2 指标使用 compact 字号与间距；不要把 `min_h` 再降到 300 以下。
+  - handle 的鼠标移动/释放监听在 `overview-root`，不要只挂在 10px splitter 子元素上。
+
+### 3.3 下一步执行顺序
+
+1. 提交 Milestone 0.3 当前工作树（一个里程碑 commit）。
+2. 读取 `docs/product/FITBOX_PRODUCT_PLAN.md` 的 Milestone 0.4 条目，逐项实现并测试。
+3. 每项验证后更新 HANDOFF，再提交对应里程碑；全部 0.4 完成后进入 0.5。
+4. 未获单独授权前不 push、不创建 GitHub Release、不删除历史 React 代码。
+
+---
+
+## 4. 工作树文件清单
+
+### 4.1 已修改的跟踪文件
+
+```text
+HANDOFF.md
+crates/fitbox-app/Cargo.toml
+crates/fitbox-app/build.rs
+crates/fitbox-app/src/chart.rs
+crates/fitbox-app/src/i18n.rs
+crates/fitbox-app/src/map_view.rs
+crates/fitbox-app/src/session.rs
+crates/fitbox-app/src/tables.rs
+crates/fitbox-app/src/theme.rs
+crates/fitbox-app/src/views.rs
+crates/fitbox-core/src/format.rs
+crates/fitbox-core/src/lib.rs
+crates/fitbox-core/src/metrics.rs
+crates/fitbox-core/src/model.rs
+crates/fitbox-core/src/parse.rs
+crates/fitbox-core/src/synth.rs
+crates/fitbox-core/src/tiles.rs
+crates/fitbox-core/tests/fit_file.rs
 ```
 
-解压位置：`D:\fork\_toolchain\winsdk\`
+### 4.2 未跟踪但必须保留的交付物
 
-```
-winsdk\sdk\c\Include\10.0.26100.0\{um,shared,ucrt,winrt,cppwinrt}   # INCLUDE
-winsdk\sdkx64\c\um\x64\, winsdk\sdkx64\c\ucrt\x64                # LIB
-winsdk\sdk\c\bin\10.0.26100.0\x64                                # PATH（rc.exe）
-                                                          # + GPUI_FXC_PATH（fxc.exe，gpui 着色器编译必需）
+```text
+AGENTS.md
+crates/fitbox-core/examples/
+crates/fitbox-core/src/channels.rs
+crates/fitbox-core/src/compare.rs
+crates/fitbox-core/src/intervals.rs
+crates/fitbox-core/tests/compare.rs
+crates/fitbox-core/tests/foundation.rs
+design/
+docs/
 ```
 
-### 3.3 每次编译前先加载环境
+`design/` 包含原型与导出图；`docs/product/` 包含 FIT 专家笔记、产品方案、设计规范。不要清理或覆盖。`target\` 下是本地构建、缓存与烟测产物，不属于提交内容。
+
+### 4.3 关键文件职责
+
+| 文件 | 职责 |
+|---|---|
+| `crates/fitbox-core/src/parse.rs` | FIT 解析、Event/Lap/SubSport 语义、原生 lap 解析、开发者字段排序 |
+| `crates/fitbox-core/src/channels.rs` | native/developer/HRV 通道注册表与唯一身份 |
+| `crates/fitbox-core/src/intervals.rs` | 自动区间检测、解释、置信度、手动编辑 |
+| `crates/fitbox-core/src/compare.rs` | 多活动对比、归一化、差值、最大差异窗口 |
+| `crates/fitbox-core/src/tiles.rs` | 公共无 Key 瓦片源、fallback、z16 上限、缓存与网络加载 |
+| `crates/fitbox-app/src/views.rs` | 界面结构、地图交互、overview splitter、compact metrics 与状态管理 |
+| `crates/fitbox-app/src/chart.rs` | 自绘图表、准星、缩放、事件标记与双语空标签 |
+| `crates/fitbox-app/src/map_view.rs` | 地图 viewport、统一 canvas 绘制、自动 fit 与 zoom 上限 |
+| `crates/fitbox-app/src/i18n.rs` | 中英文文案与映射 |
+| `crates/fitbox-app/src/session.rs` | 界面侧派生模型与 scope 过滤 |
+| `crates/fitbox-core/examples/make_smoke.rs` | 三个烟测 FIT（含无 lap 的 `smoke-run.fit`） |
+| `docs/product/FITBOX_PRODUCT_PLAN.md` | 产品目标、竞品定位、里程碑与验收 |
+| `docs/product/FITBOX_FIT_EXPERT_NOTES.md` | FIT 语义与领域约束 |
+| `docs/product/FITBOX_DESIGN_SPEC.md` | 布局、视觉与交互规范 |
+| `design/prototype/index.html` | 可交互原型 |
+| `design/exports/` | 设计稿导出图 |
+
+---
+## 5. 产品不变量（不要为修 UI 破坏）
+
+1. Local-first；原始 FIT 只读；修复/裁剪/合并必须另存。
+2. 缺失字段显示“无数据/--”，绝不补 0。
+3. 区分 Native / Developer / HRV / Derived / Estimated 来源。
+4. 一个 FIT Activity 可以有多个 Session，不能只保留最后一个。
+5. Record 采样间隔不固定，不能假设 1Hz。
+6. HRV RR 数组与逐秒 record 分离。
+7. 自动区间必须可解释、带置信度，并支持手动覆盖。
+8. 结论必须关联时间轴、区间、地图与字段来源。
+9. 中文默认，英文可切换；语言切换不能破坏图表/映射 key。
+10. 保持 AE 式深色扁平工作台，不退回高密度工程化表格；控件要有清晰层级与圆角。
+11. 地图必须可无 Key 使用，不引入强制 Key 的服务作为默认依赖。
+12. 历史 React/Vite 代码不动，除非用户明确批准删除或下线。
+13. `Activity::laps` 只表示 FIT 文件原生声明的 `lap` 消息；自动检测区间属于 Derived 分析，必须留在 Analysis，不能伪装成原生 lap。
+
+---
+
+## 6. 构建、测试与运行命令（PowerShell）
+
+> 只用 PowerShell，不要用 bash（本机无可用 WSL bash）。
+> 编译前必须加载 MSVC + 免安装 Windows SDK 环境；本机 SDK 方案见 §9 与 `scripts/vsenv.ps1`。
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 Set-Location 'D:\fork\FitBox'
 . .\scripts\vsenv.ps1
-cargo build -p fitbox-app
 ```
 
-`scripts/vsenv.ps1` 做五件事：把 `~/.cargo/bin` 加进 PATH → 用 `vswhere` + `Enter-VsDevShell` 加载 MSVC →
-把上面那套 SDK 的 `INCLUDE`/`LIB`/`PATH` 前置 → 设置 `WindowsSdkDir`/`WindowsSDKVersion`/`UCRTVersion` → 设置 `GPUI_FXC_PATH`。
-
-> 其中 `rc.exe`（资源编译器）与 `GPUI_FXC_PATH`（HLSL 着色器编译器）是 **GPUI 构建脚本的硬性依赖**：
-> `gpui-pre` 的 build.rs 要在 PATH 里找到 `rc.exe`，`gpui-pre-d3d11` 的 build.rs 只认 `GPUI_FXC_PATH`
-> 或注册表里安装的 SDK（`find_msvc_tools::find_windows_sdk`），所以必须显式指过去。
-
-> ⚠️ 两点注意：
-> 1. PowerShell 执行策略默认阻止点源脚本，**每条 cargo 命令前都要先 `Set-ExecutionPolicy -Scope Process Bypass -Force`**；
-> 2. `scripts/vsenv.ps1` 里 SDK 路径可用环境变量 `FITBOX_WINSDK` 覆盖。
-
-### 3.4 其他工具链事实
-
-- Rust：`stable-x86_64-pc-windows-msvc`，rustc/cargo **1.100.1**；官方源在本机超时，全部走 rsproxy 镜像：
-  `~/.cargo/config.toml` 已把 crates.io 换成 `sparse+https://rsproxy.cn/index/`；
-  装工具链时需要 `RUSTUP_DIST_SERVER=https://rsproxy.cn`、`RUSTUP_UPDATE_ROOT=https://rsproxy.cn/rustup`。
-- 另装了 `stable-x86_64-pc-windows-gnu`（自带 MinGW 链接器）作为**备用**：
-  它能编内核，但 gpui 依赖 `windows` crate，MinGW 下风险高，**不要**用它编应用 crate；
-- 本机无 winget、无 NuGet 缓存、无 vcpkg。
-
-## 4. 目录结构
-
-```
-D:\fork\FitBox
-├─ Cargo.toml                     # Rust workspace（members: fitbox-core, fitbox-app）
-├─ Cargo.lock
-├─ scripts/vsenv.ps1              # MSVC + Windows SDK 环境加载脚本
-├─ crates/
-│  ├─ fitbox-core/                # 纯逻辑内核，无 UI 依赖，可单测
-│  │  ├─ src/{model,parse,metrics,series,geo,tiles,synth,format,lib}.rs
-│  │  └─ tests/fit_file.rs        # 10 个端到端测试
-│  └─ fitbox-app/                 # GPUI Kit 桌面应用
-│     └─ src/{main,theme,session,chart,map_view,tables,views}.rs
-├─ src/ components/ routes/ ...   # 原 React 项目，保留未动
-└─ HANDOFF.md
-```
-
-外部只读参考（不在工作区内）：
-
-- `D:\fork\_ref\gpui-kit-main` —— gpui-kit 仓库 main 分支（**注意：与发布的 0.13.0 不是同一套 API**）
-- `D:\fork\_ref\gpui-0.3.0` —— gpui 0.3.0 源码
-- `%USERPROFILE%\.cargo\registry\src\rsproxy.cn-*/gpui-kit-0.13.0` —— **真正在用的 0.13.0 发布版源码，查 API 以此为准**
-
-## 5. 内核 crates/fitbox-core（约 2000 行）
-
-无 UI 依赖，可独立单测。
-
-| 文件 | 职责 |
-|---|---|
-| `model.rs` | `Activity`/`Record`/`Lap`/`LapStats`/`Session`/`RawMessage`/`Sport` 数据模型，`has_gps()`/`has_power()` 等 |
-| `parse.rs` | 基于 `fitparser 0.12`：字段名取值、profile scale/offset、半圆转角度、时间戳转 UTC；CRC 校验失败时回退为忽略校验读取 |
-| `metrics.rs` | `Athlete`（FTP/最大心率来源标记）、`Summary`（NP/IF/TSS）、功率与心率区间、最佳努力曲线、爬升/下降、自动分圈、坡度 |
-| `series.rs` | 通道提取、平滑、保峰降采样、裁剪、值域统计 |
-| `geo.rs` | 半圆转换、haversine、Web Mercator 瓦片数学 |
-| `tiles.rs` | Carto `dark_all` 瓦片下载 + 本地磁盘缓存（`ureq 3`） |
-| `synth.rs` | **自写 FIT 编码器**：能生成 byte 级合法的 FIT 文件，含示例骑行/跑步活动 |
-| `format.rs` | 时间/距离/速度/功率等格式化 |
-
-### 5.1 已定型的关键行为（改代码前先看这里）
-
-- **FTP 估算**：`estimate_ftp` 用 1200 s 最佳均值的 0.95；文件不足 20 分钟时降级到 600 s（×0.90）、300 s（×0.85），
-  再短则返回 `None`（标记为 `ValueSource::Estimated`，UI 需显示"估算"）。
-- **时间加权**：`dt_at` 给最后一个采样 0 权重，因此区间秒数之和 = 该段经过时间，不会多算一个采样间隔。
-- **功率区间**：Coggan 7 区间（恢复/耐力/节奏/乳酸阈值/VO2max/无氧/神经肌肉）；心率 5 区间。
-- **半圆**：FIT 的 `position_lat/long` 是半圆，`semicircles_to_degrees` 统一在解析层转换。
-- **无 CRC 文件**：解析失败时自动退回"忽略 CRC 读取"，并在 `activity.parse_warning` 标注。
-
-## 6. 应用 crates/fitbox-app（约 2744 行）
-
-GPUI Kit **0.13**（底层 `gpui-pre 0.3.16` + `gpui-fast 0.1.22`）。
-
-| 文件 | 职责 |
-|---|---|
-| `main.rs` | 入口：`gpui_kit::application().with_assets(...).run(...)`，暗色主题，1440×900 窗口 |
-| `theme.rs` | 配色常量（图表配色、轨迹渐变蓝→红 5 段） |
-| `session.rs` | `Session`：一次加载算好全部派生序列；`Series`/`SeriesKind`/`MapMetric`(Speed/Power/HeartRate/Altitude) |
-| `chart.rs` | 自绘联动图表：折线/面积、网格、刻度、分圈标记、拖选放大、双击还原、十字准星 |
-| `map_view.rs` | 瓦片底图 + 按指标着色的轨迹 + 起终点/分圈/光标标记；`MapSpec::project_point` 供拾取用 |
-| `tables.rs` | 原始消息表（GPUI Kit `DataTable` + `TableDelegate`） |
-| `views.rs` | 侧边栏 + 六个标签页（概览/分析/地图/分圈/区间/数据）、统计卡、读数条、分圈表、区间表、最佳功率表、文件打开/拖放/示例活动 |
-
-### 6.1 交互约定
-
-- 缩放与联动状态统一放在根视图 `AppView`；各图表通过 `Arc<Mutex<Option<Bounds<Pixels>>>>` 在 canvas prepaint 阶段记录 plot 几何，实现跨图十字准星联动。
-- 数据点按像素宽度做**保峰降采样**，几万采样点仍可 60fps 平移。
-- 地图底图用 Carto `dark_all`（免 key），轨迹按所选指标归一化后 5 段蓝→红渐变着色。
-- 悬停任一图表/地图，其他图同步高亮对应位置。
-
-### 6.2 已核实的 GPUI/GPUI Kit API 备忘
-
-- `canvas(prepaint, paint)`；canvas **不自动裁剪**，父容器要 `overflow_hidden`。
-- `PathBuilder::stroke(px(w))`/`fill()` + `move_to`/`line_to`/`close`/`build()` → `window.paint_path(path, bg)`。
-- 文本：`window.text_system().shape_line(SharedString, px(size), &[TextRun{..}], None)` → `line.paint(origin, px(line_height), TextAlign::Left, None, window, cx)`，宽度用 `line.width()`。
-- 图片：`RenderImage::new(vec![image::Frame::new(bgra)])`（gpui 存 BGRA）→ `window.paint_image(...)`。
-- 文件拖放用 `.on_drop(cx.listener(|this, paths: &ExternalPaths, _, _| ...))`，**没有** `on_file_drop`。
-- 异步：`Context::spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| ...).detach()`；`cx.background_executor().spawn(...)`。
-- 重绘通知：canvas prepaint 里 `cx.entity_id()` 配合 `App::notify(entity_id)`。
-- 主题：`use gpui_kit::component::ActiveTheme as _;` 后 `cx.theme()` 取 background/foreground/muted/primary/accent/danger/tab_bar 等 token。
-- 表格：`TableState::new(delegate, window, cx).col_selectable(false).col_movable(false)` + `DataTable::new(&state).bordered(false).stripe(true).small()`；
-  `TableDelegate` 需实现 `columns_count/rows_count/column/render_td/perform_sort`，`render_td` 返回 `.into_any_element()`。
-
-### 6.3 首轮编译错误清单（33 个，2026-12-11 已定位）
-
-工具链已完全打通（`gpui-pre` + `gpui-pre-d3d11` 着色器 + `rc.exe` 都正常），**剩下的全是我们自己代码的 API 不匹配**：
-
-| 数量 | 错误码 | 位置 | 原因与修法 |
-|---|---|---|---|
-| 11 | E0599 `font_semibold` / `font_bold` 找不到 | `views.rs` 多处 | `gpui-base 0.13` 把字重方法放在 **`gpui_kit::gpui_base::StyledExt`**，加一行 `use gpui_kit::gpui_base::StyledExt;` 即可 |
-| 4 | E0308 `expected Pixels, found f64` | `chart.rs:201,208`、`views.rs:880,1066,1198` | gpui-pre 0.3.16 里 `px(f32) -> Pixels`，但传参位置要求 `Pixels`/`f32`，需按 0.3.16 签名逐个对齐 |
-| 8 | E0308 `arguments to this function are incorrect` | `chart.rs:46,307,321`、`map_view.rs:186,216` | `canvas`/`shape_line`/`paint_path` 的参数签名与本地参考的 gpui 0.3.0 不同，**以 gpui-pre-0.3.16 源码为准** |
-| 5 | E0618 `expected function, found &(f32, f32)` | `map_view.rs:258,260,296,297,302` | 0.3.16 的 `PathBuilder::move_to/line_to` 收 **`Point<Pixels>`**（gpui 0.3.0 收元组），改用 `point(px(x), px(y))` |
-| 2 | E0277 `LinearColorStop: From<Hsla>` 未实现 | `views.rs:834,835` | 渐变构造方式在 0.13 变了，按 `gpui-component-0.13.0` 的 `LinearColorStop` 定义改 |
-| 1 | E0599 `Button::primary` 不存在 | `views.rs:1279` | gpui-component 0.13 的按钮变体 API 改名/改结构（源码不在 `src/button.rs`，在别的模块） |
-| 1 | E0599 `Task::expect` 不存在 | `main.rs:41` | `gpui_kit::open_window` 返回 **`Task<Result<...>>`**，异步开窗；要么 `.detach()` / `.detach_and_log_err(cx)`，要么在 `cx.update` 里 await |
-| 1 | E0505 借用与移动冲突 | `session.rs:289` | `records` 借用了 `activity`，后面又要 `Arc::new(activity)`；先 clone `records` 或调整求值顺序 |
-
-> 修法提示：gpui-pre 0.3.16 的 `px(pixels: f32) -> Pixels` 定义在 `gpui-pre-0.3.16/src/geometry.rs:3849`；
-> `PathBuilder::move_to/line_to(to: Point<Pixels>)` 在 `src/path_builder.rs:166/172`；
-> `open_window` 签名在 `gpui-kit-0.13.0/src/lib.rs:190`。
-
-## 7. 与原 JS 版的功能对照
-
-| 能力 | 原 JS 版 | Rust 版 |
-|---|---|---|
-| 上传/解析 FIT | ✅ web worker + garmin-fit SDK | ✅ 主线程解析 + 后台派生计算 |
-| 地图轨迹 | ✅ mapbox + geojson | ✅ Carto 瓦片自绘 + **按指标着色** |
-| 图表 | ⚠️ 只有空壳多线图 | ✅ 多图联动、缩放、准星、分圈标记 |
-| 数据表 | ✅ 原始消息表 | ✅ 原始消息表 + 分圈/区间/最佳功率表 |
-| 训练指标 | ❌ | ✅ NP / IF / TSS / 功率区间 / 心率区间 / 坡度 / 最佳努力曲线 |
-
-## 8. 风险与注意事项
-
-1. **gpui-kit 0.13 发布版 ≠ 本地参考的 main 分支**：
-   `D:\fork\_ref\gpui-kit-main`（main）依赖 `gpui 0.3.0`，而发布的 0.13.0 依赖 `gpui-pre 0.3.16` + `gpui-fast 0.1.22`，
-   crate 名都改了。**查 API 一律以 `%USERPROFILE%\.cargo\registry\src\...\gpui-kit-0.13.0` 和 `gpui-pre-0.3.16` 为准**。
-2. `Cargo.toml` 里 `[profile.dev.package.*]` 的包名必须是真实包名（已从 `gpui` 改为 `gpui-pre`），写错只会产生警告、不会生效。
-3. `ureq 3` 默认走 rustls + aws-lc-rs，编译较重（aws-lc-sys 需要 cmake）；如需提速可换 TLS 后端。
-4. 地图瓦片要联网；离线时应有降级提示（当前实现需确认）。
-5. `fitbox-core` 的 `synth.rs` 是自写 FIT 编码器，**不要**替换成第三方库——测试依赖它产出可复现的字节流。
-6. 原 JS 项目文件保留未动，任何删除都要先取得用户批准，且本机 `Remove-Item` 被安全策略拦截，需走回收站工具。
-
-## 9. 下一步任务清单
-
-1. **修完 33 个编译错误**（清单见 §6.3）：先加 `use gpui_kit::gpui_base::StyledExt;` 消掉 11 个，再改 `PathBuilder` 的 `point(px(x), px(y))`（5 个），再对齐 `canvas`/`shape_line` 签名（8 个），最后处理 `open_window` 的 `Task`、`session.rs` 借用冲突、渐变与按钮变体（5 个）。
-   注意：**查 API 一律以 `%USERPROFILE%\.cargo\registry\src\rsproxy.cn-*/gpui-pre-0.3.16` 和 `gpui-component-0.13.0` 为准**。
-2. **实机跑起来看效果**：启动窗口 → 打开示例活动 → 逐个标签页检查渲染与联动（准星、拖选缩放、地图着色、分圈点击缩放）。
-3. **用真实 FIT 文件验证**：拿一份 Garmin/Strava 导出的 FIT 跑一遍，核对距离、爬升、NP/IF/TSS 与官方数值是否吻合。
-4. 地图瓦片缓存策略与离线降级。
-5. 打包分发（`cargo build --release` + 资源文件随包）。
-6. 原 JS 项目是否下线，待用户决定。
-
-## 10. 常用命令速查
+重建前停止占用 exe 的进程：
 
 ```powershell
-# 编译应用
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
-Set-Location 'D:\fork\FitBox'; . .\scripts\vsenv.ps1
-cargo build -p fitbox-app
-
-# 跑内核测试
-cargo test -p fitbox-core
-
-# 运行桌面应用
-cargo run -p fitbox-app
-
-# 换国内镜像重新拉依赖
-$env:RUSTUP_DIST_SERVER='https://rsproxy.cn'; $env:RUSTUP_UPDATE_ROOT='https://rsproxy.cn/rustup'
+Get-Process fitbox -ErrorAction SilentlyContinue |
+  Where-Object { $_.Path -like 'D:\fork\FitBox\target\debug\fitbox.exe' } |
+  Stop-Process -Force
 ```
 
-## 11. 关键文件速查
+最终检查：
 
-| 文件 | 说明 |
-|---|---|
-| `D:\fork\FitBox\scripts\vsenv.ps1` | 编译环境加载脚本（含 SDK 路径） |
-| `D:\fork\FitBox\crates\fitbox-core\tests\fit_file.rs` | 内核 10 个端到端测试 |
-| `D:\fork\FitBox\crates\fitbox-app\src\views.rs` | 全部界面结构，改 UI 的主入口 |
-| `D:\fork\FitBox\crates\fitbox-app\src\chart.rs` | 自绘图表引擎 |
-| `D:\fork\FitBox\crates\fitbox-app\src\map_view.rs` | 瓦片地图与轨迹着色 |
-| `C:\Users\anywa\.cargo\config.toml` | crates.io rsproxy 镜像配置 |
-| `D:\fork\_toolchain\winsdk` | 免管理员 Windows SDK |
+```powershell
+cargo fmt --all
+git diff --check
+cargo check -p fitbox-app
+cargo test -p fitbox-core
+cargo build -p fitbox-app
+```
+
+启动三个合成烟测文件：
+
+```powershell
+$p = Start-Process -FilePath (Resolve-Path 'target\debug\fitbox.exe') -ArgumentList @(
+  (Resolve-Path 'target\fitbox-smoke\smoke-multisport.fit'),
+  (Resolve-Path 'target\fitbox-smoke\smoke-ride.fit'),
+  (Resolve-Path 'target\fitbox-smoke\smoke-run.fit')
+) -PassThru
+$p.Id
+```
+
+生成烟测文件（需要时）：
+
+```powershell
+cargo run -p fitbox-core --example make_smoke
+# 产物默认位于 target\fitbox-smoke\
+```
+
+---
+
+## 7. 最终实机验收清单（本轮全部通过）
+
+### 7.1 地图
+
+- [x] Overview 地图轨迹完整框住，速度着色、起终点、计圈点正常。
+- [x] Map 页铺满容器，无左上孤岛/右侧黑块（普通与最大化窗口均确认）。
+- [x] 拖拽 pan 后出现 `重置缩放`，点击可恢复自动 fit。
+- [x] 滚轮 zoom 后出现 `重置缩放`，点击可恢复自动 fit。
+- [x] 手动缩放到 z14 后最大化窗口，视图保持 z14 不被自动覆盖。
+- [x] z16 上限内短路线显示真实底图；连续滚轮放大保持 `zoom 16`，不再请求 Esri z17 占位瓦片。
+- [x] 点击 Overview 轨迹可选中 cursor 点，readout 与图表准星同步。
+- [x] 切换文件或 scope 后重新 fit 到对应轨迹。
+
+### 7.2 `smoke-multisport.fit` / Laps / Data / Splitter
+
+- [x] Laps All scope：4 圈（跑步时间触发 2 + 骑行距离触发 2）。
+- [x] Laps S1（跑步）：2 圈；S2（骑行）：2 圈。
+- [x] `smoke-run.fit` 无原生 lap 时显示 Laps 空状态卡片，不是空表头黑页。
+- [x] Data 事件时间线显示 `timer / start`、`lap / marker`、`timer / stop`，无数字 code/空文本。
+- [x] 切换 S2 scope 后事件从 6 个过滤为 3 个，事件归属正确。
+- [x] 图表出现青色事件标记（All scope）。
+- [x] Overview splitter 向上拖到 300px 不塌陷/不裁切；向下拖地图自适应放大。
+- [x] 极窄 Overview 下右侧 2×2 指标与距离/移动时间/速度全部可见。
+
+### 7.3 国际化
+
+- [x] 顶部 `EN` 切换后：Map 标题/提示、Route/Route playback、Laps 空状态、Data 事件类别、健康 issue 正常英文。
+- [x] 图表 `无数据 / No data` 标签与 FTP/最大心率来源括号格式中英正确。
+- [x] 切回中文正常；动态派生文本已本地化。
+- [x] 本轮涉及的硬编码中文残留复查通过。
+
+---
+## 8. 长时间任务 / 多次上下文压缩的防丢失方案
+
+这是本项目采用的固定做法，后续每轮继续执行：
+
+### 8.1 持久事实源优先于聊天记忆
+
+- 根目录 `AGENTS.md`：新上下文自动读取，强制先读 `HANDOFF.md`。
+- `HANDOFF.md`：保存目标、当前阶段、唯一活动任务、文件状态、验证证据与下一步。
+- `docs/product/` 与 `design/`：保存产品与设计决策，不依赖聊天里的临时描述。
+- 每次压缩后的第一步不是“重讲历史”，而是读取这些文件并核对 `git status`。
+
+### 8.2 目标用稳定 ID + 完成定义管理
+
+- 每个阶段目标写成可核对的列表与验收条件（本次见 §1.2、§1.4）。
+- 修改前先确认当前活动目标；没有完成证据不标记为完成。
+- 目标变更必须用户明确确认；未授权事项写入 §1.3（本轮禁止 release）。
+
+### 8.3 小步提交与状态更新
+
+- 以“可验证的垂直切片”推进：解析修复 → 测试 → Map 修复 → 实机 → Events/Laps → 实机 → 双语 → 最终验证。
+- 每个切片结束后更新 `HANDOFF.md` 的状态、证据、下一步；这样即使下一次压缩丢掉细节，也能从最新 checkpoint 恢复。
+- 只有用户允许时才 commit；commit 后把 hash 写进 `HANDOFF.md`，降低靠对话找进度的风险。
+
+### 8.4 证据而非口头结论
+
+- 每项完成附：命令、测试结果、实机 PID/截图观察或文件路径。
+- 未验证的项目明确写“待验证”，不要写成已完成。
+- 每次恢复时复核工作树，不覆盖用户已做的改动。
+
+### 8.5 红线
+
+- 不在压缩后擅自扩大范围、发布或清理未跟踪交付物。
+- 不因 UI 改动破坏 §5 产品不变量。
+- 不把“代码写完”当“功能完成”；必须跑测试与实机验证。
+
+---
+
+## 9. 历史背景与工具链事实（保留）
+
+- 本机只有 VS 2022，没有管理员权限安装完整 Windows SDK；已用 NuGet 解压 `Microsoft.Windows.SDK.CPP` 到 `D:\fork\_toolchain\winsdk`，由 `scripts/vsenv.ps1` 注入 INCLUDE/LIB/PATH 与 `GPUI_FXC_PATH`。
+- 编译前每次都要执行 `. .\scripts\vsenv.ps1`，PowerShell 执行策略需 Bypass。
+- Rust 工具链：`stable-x86_64-pc-windows-msvc`；依赖走 rsproxy 镜像。
+- gpui-kit 0.13 实际依赖 `gpui-pre 0.3.16` + `gpui-fast 0.1.22`；查 API 以 `%USERPROFILE%\.cargo\registry\src\...` 对应版本源码为准，不要参考其他 gpui 版本。
+- `fitparser 0.12` 的 developer fields 来自 HashMap，必须显式排序；FIT profile 枚举映射以 `fitparser::profile::field_types` 为准。
+- 原 JS 项目：`src/`、`package.json`、`vite.config.js` 未修改，等待用户决定是否下线。
+
+---
+
+## 10. 交接结论
+
+**已完成 Milestone 0.3**：通用通道、Session/Event/Lap 语义、HRV、区间、对比、PDC、洞察、地图、无 Key 瓦片、双语与全部实机验收均已完成。
+**当前状态**：构建与测试全绿；用户已授权按里程碑提交并继续向最终里程碑推进，但尚未授权 push / GitHub Release。
+**下一步**：提交 Milestone 0.3，然后进入 Milestone 0.4 · Library & Trust；每个里程碑验证后单独提交，完成后进入 Milestone 0.5 · Moat。

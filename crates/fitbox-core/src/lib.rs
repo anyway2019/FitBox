@@ -11,8 +11,11 @@
 //! # Ok::<(), fitbox_core::ParseError>(())
 //! ```
 
+pub mod channels;
+pub mod compare;
 pub mod format;
 pub mod geo;
+pub mod intervals;
 pub mod metrics;
 pub mod model;
 pub mod parse;
@@ -20,5 +23,14 @@ pub mod series;
 pub mod synth;
 pub mod tiles;
 
-pub use model::{Activity, Lap, LapStats, RawMessage, Record, Session, Sport};
+pub use channels::{ChannelDescriptor, ChannelRegistry, ChannelSource, DataHealth, HrvSummary};
+pub use compare::{
+    align_channel, compare_metrics, largest_divergence, AlignedComparison, AlignedPoint, Alignment,
+    CompareChannel, Divergence, MetricDelta,
+};
+pub use intervals::{apply_edits, detect_intervals, Interval, IntervalEdit, IntervalSource};
+pub use model::{
+    Activity, ActivityEvent, DeveloperFieldInfo, DeveloperSample, HrvSample, Lap, LapStats,
+    RawMessage, Record, Session, Sport,
+};
 pub use parse::{load_activity, parse_activity, ParseError};

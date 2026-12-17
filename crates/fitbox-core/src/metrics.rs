@@ -5,7 +5,7 @@
 //! are only used where the device is authoritative (calories) or where no
 //! record channel exists.
 
-use crate::model::{Activity, LapStats, Record};
+use crate::model::{Activity, LapStats, Record, Session as FitSession};
 
 /// Where a threshold value came from, so the UI can say how reliable it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,8 +33,7 @@ impl Athlete {
     pub fn from_activity(activity: &Activity) -> Athlete {
         let ftp = match activity.threshold_power {
             Some(v) if v > 0.0 => Some((v, ValueSource::FromFile)),
-            _ => estimate_ftp(&activity.records)
-                .map(|v| (v, ValueSource::Estimated)),
+            _ => estimate_ftp(&activity.records).map(|v| (v, ValueSource::Estimated)),
         };
         let observed_max_hr = activity
             .records
@@ -166,7 +165,9 @@ pub fn max_of(
     records[range.0.min(records.len())..range.1.min(records.len())]
         .iter()
         .filter_map(value)
-        .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.max(v))))
+        .fold(None, |acc: Option<f64>, v| {
+            Some(acc.map_or(v, |a| a.max(v)))
+        })
 }
 
 /// Minimum of a channel over a record range.
@@ -178,7 +179,9 @@ pub fn min_of(
     records[range.0.min(records.len())..range.1.min(records.len())]
         .iter()
         .filter_map(value)
-        .fold(None, |acc: Option<f64>, v| Some(acc.map_or(v, |a| a.min(v))))
+        .fold(None, |acc: Option<f64>, v| {
+            Some(acc.map_or(v, |a| a.min(v)))
+        })
 }
 
 /// Seconds during which the athlete was moving (speed above `threshold` m/s).
@@ -431,9 +434,12 @@ pub fn lap_stats(records: &[Record], range: (usize, usize)) -> LapStats {
         return LapStats::default();
     }
     let slice = &records[start..end];
-    let elapsed_time = slice.last().map(|r| r.t).unwrap_or(0.0)
-        - slice.first().map(|r| r.t).unwrap_or(0.0);
-    let distance = match (slice.first().and_then(|r| r.distance), slice.last().and_then(|r| r.distance)) {
+    let elapsed_time =
+        slice.last().map(|r| r.t).unwrap_or(0.0) - slice.first().map(|r| r.t).unwrap_or(0.0);
+    let distance = match (
+        slice.first().and_then(|r| r.distance),
+        slice.last().and_then(|r| r.distance),
+    ) {
         (Some(a), Some(b)) if b >= a => b - a,
         _ => {
             // Fall back to GPS distance when the device did not record distance.
@@ -583,8 +589,8 @@ pub fn summarize_records(records: &[Record]) -> Summary {
     let distance = records.last().and_then(|r| r.distance).unwrap_or(0.0)
         - records.first().and_then(|r| r.distance).unwrap_or(0.0);
     let (ascent, descent) = elevation_gain(records, 1.0);
-    let elapsed_time = records.last().map(|r| r.t).unwrap_or(0.0)
-        - records.first().map(|r| r.t).unwrap_or(0.0);
+    let elapsed_time =
+        records.last().map(|r| r.t).unwrap_or(0.0) - records.first().map(|r| r.t).unwrap_or(0.0);
     let moving = moving_time(records, 0.5);
     Summary {
         record_count: n,
@@ -617,10 +623,19 @@ pub fn summarize_records(records: &[Record]) -> Summary {
     }
 }
 
-/// Summary of an activity, merging file totals and athlete thresholds.
-pub fn summarize(activity: &Activity, athlete: &Athlete) -> Summary {
-    let mut summary = summarize_records(&activity.records);
-    let session = activity.session.clone().unwrap_or_default();
+/// Summary of a record range, optionally merging the matching FIT session totals.
+///
+/// This is the per-session counterpart of [`summarize_records`]. The record
+/// timeline keeps its file-relative timestamps, so callers can still link a
+/// segment back to the shared charts, map, laps, and events.
+pub fn summarize_slice(
+    records: &[Record],
+    session: Option<&FitSession>,
+    athlete: &Athlete,
+) -> Summary {
+    let mut summary = summarize_records(records);
+    let default_session = FitSession::default();
+    let session = session.unwrap_or(&default_session);
 
     if let Some(calories) = session.total_calories {
         summary.calories = Some(calories);
@@ -641,6 +656,11 @@ pub fn summarize(activity: &Activity, athlete: &Athlete) -> Summary {
             summary.elapsed_time = elapsed;
         }
     }
+    if summary.moving_time <= 0.0 {
+        if let Some(timer) = session.total_timer_time {
+            summary.moving_time = timer;
+        }
+    }
 
     if let (Some(np), Some(ftp)) = (summary.normalized_power, athlete.ftp) {
         if ftp > 0.0 {
@@ -652,4 +672,9 @@ pub fn summarize(activity: &Activity, athlete: &Athlete) -> Summary {
         }
     }
     summary
+}
+
+/// Summary of an activity, merging file totals and athlete thresholds.
+pub fn summarize(activity: &Activity, athlete: &Athlete) -> Summary {
+    summarize_slice(&activity.records, activity.session.as_ref(), athlete)
 }

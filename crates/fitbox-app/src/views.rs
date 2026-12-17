@@ -3,21 +3,28 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use fitbox_core::channels::{
+    ChannelDescriptor, ChannelSource, DataHealth, HealthIssue, HealthSeverity,
+};
+use fitbox_core::compare::{
+    align_channel, compare_metrics, largest_divergence, Alignment, CompareChannel,
+};
 use fitbox_core::format;
+use fitbox_core::intervals::Interval;
 use fitbox_core::metrics::ValueSource;
 use fitbox_core::model::Activity;
-use gpui_kit::component::button::Button;
+use gpui_kit::base::StyledExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::table::{DataTable, TableState};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::chart::{self, ChartSpec};
+use crate::chart::{self, ChartSpec, CompareChartSpec};
 use crate::i18n::{self, Language};
 use crate::map_view::{self, MapColors, MapSpec, MapState};
-use crate::session::{MapMetric, Series, Session, ZoneData};
+use crate::session::{MapMetric, Series, Session, SessionSegment, ZoneData};
 use crate::tables::RawDelegate;
 use crate::theme::{self, ChartColors};
 
@@ -26,6 +33,7 @@ use crate::theme::{self, ChartColors};
 pub enum Tab {
     Overview,
     Analysis,
+    Compare,
     Map,
     Laps,
     Zones,
@@ -33,9 +41,10 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 6] = [
+    const ALL: [Tab; 7] = [
         Tab::Overview,
         Tab::Analysis,
+        Tab::Compare,
         Tab::Map,
         Tab::Laps,
         Tab::Zones,
@@ -46,18 +55,32 @@ impl Tab {
         match self {
             Tab::Overview => i18n::tab_label(language, 0),
             Tab::Analysis => i18n::tab_label(language, 1),
-            Tab::Map => i18n::tab_label(language, 2),
-            Tab::Laps => i18n::tab_label(language, 3),
-            Tab::Zones => i18n::tab_label(language, 4),
-            Tab::Data => i18n::tab_label(language, 5),
+            Tab::Compare => i18n::tab_label(language, 2),
+            Tab::Map => i18n::tab_label(language, 3),
+            Tab::Laps => i18n::tab_label(language, 4),
+            Tab::Zones => i18n::tab_label(language, 5),
+            Tab::Data => i18n::tab_label(language, 6),
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum InsightAction {
+    AnalysisRange(f64, f64),
+    Open(Tab),
 }
 
 /// Root view of the application.
 pub struct AppView {
     sessions: Vec<Session>,
     selected: Option<usize>,
+    /// One FIT session segment inside the selected file; `None` means all.
+    scope: Option<usize>,
+    compare_with: Option<usize>,
+    compare_alignment: Alignment,
+    compare_channel: CompareChannel,
+    /// Normalised 0..=1 cursor on the aligned comparison chart.
+    compare_cursor: Option<f64>,
     tab: Tab,
     /// Time under the pointer, shared by every chart and the map.
     cursor: Option<f64>,
@@ -70,8 +93,9 @@ pub struct AppView {
     map_metric: MapMetric,
     error: Option<String>,
     plot_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
+    compare_plot_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
     map_bounds: Arc<Mutex<Option<Bounds<Pixels>>>>,
-    raw_table: Option<(usize, Language, Entity<TableState<RawDelegate>>)>, 
+    raw_table: Option<(usize, Language, Entity<TableState<RawDelegate>>)>,
     tz_offset: i32,
     overview_top_height: f32,
     split_dragging: bool,
@@ -85,6 +109,11 @@ impl AppView {
         let mut view = AppView {
             sessions: Vec::new(),
             selected: None,
+            scope: None,
+            compare_with: None,
+            compare_alignment: Alignment::ElapsedTime,
+            compare_channel: CompareChannel::Power,
+            compare_cursor: None,
             tab: Tab::Overview,
             cursor: None,
             range: (0.0, 1.0),
@@ -95,6 +124,7 @@ impl AppView {
             map_metric: MapMetric::Speed,
             error: None,
             plot_bounds: Arc::new(Mutex::new(None)),
+            compare_plot_bounds: Arc::new(Mutex::new(None)),
             map_bounds: Arc::new(Mutex::new(None)),
             raw_table: None,
             tz_offset: chrono::Local::now().offset().local_minus_utc() / 3600,
@@ -127,11 +157,13 @@ impl AppView {
         let duration = session.duration;
         self.sessions.push(session);
         self.selected = Some(self.sessions.len() - 1);
+        self.scope = None;
         self.cursor = None;
         self.range = (0.0, duration.max(1.0));
         self.selection = None;
         self.dragging = false;
         self.map.fitted = None;
+        self.compare_cursor = None;
         self.error = None;
         cx.notify();
     }
@@ -174,6 +206,7 @@ impl AppView {
         };
         let duration = session.duration;
         self.selected = Some(index);
+        self.scope = None;
         self.cursor = None;
         self.range = (0.0, duration.max(1.0));
         self.selection = None;
@@ -187,10 +220,82 @@ impl AppView {
         self.selected.and_then(|index| self.sessions.get(index))
     }
 
+    fn current_segment(&self) -> Option<&SessionSegment> {
+        let session = self.current()?;
+        self.scope.and_then(|index| session.segment(index))
+    }
+
+    fn scope_origin(&self) -> f64 {
+        self.current_segment()
+            .map(|segment| segment.start_t)
+            .unwrap_or(0.0)
+    }
+
+    fn select_scope(&mut self, scope: Option<usize>, cx: &mut Context<Self>) {
+        let Some(session) = self.current() else {
+            return;
+        };
+        let scope =
+            scope.filter(|index| *index < session.segments.len() && session.segments.len() > 1);
+        let (start, end) = scope
+            .and_then(|index| session.segment(index))
+            .map(|segment| (segment.start_t, segment.end_t))
+            .unwrap_or((0.0, session.duration));
+        self.scope = scope;
+        self.range = (start, end.max(start + 1.0));
+        self.cursor = None;
+        self.selection = None;
+        self.dragging = false;
+        self.map.fitted = None;
+        self.compare_cursor = None;
+        cx.notify();
+    }
+
+    fn comparison_index(&self) -> Option<usize> {
+        let selected = self.selected?;
+        if self.sessions.len() < 2 {
+            return None;
+        }
+        self.compare_with
+            .filter(|index| *index < self.sessions.len() && *index != selected)
+            .or_else(|| {
+                self.sessions
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, _)| (index != selected).then_some(index))
+            })
+    }
+
+    fn cycle_comparison(&mut self, cx: &mut Context<Self>) {
+        let Some(selected) = self.selected else {
+            return;
+        };
+        if self.sessions.len() < 2 {
+            return;
+        }
+        let current = self.comparison_index().unwrap_or(selected);
+        let mut next = current;
+        for _ in 0..self.sessions.len() {
+            next = (next + 1) % self.sessions.len();
+            if next != selected {
+                break;
+            }
+        }
+        self.compare_with = Some(next);
+        self.compare_cursor = None;
+        cx.notify();
+    }
+
     fn reset_zoom(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = self.current() {
-            self.range = (0.0, session.duration.max(1.0));
+            self.range = self
+                .current_segment()
+                .map(|segment| (segment.start_t, segment.end_t.max(segment.start_t + 1.0)))
+                .unwrap_or((0.0, session.duration.max(1.0)));
             self.selection = None;
+            self.map.fitted = None;
+            self.map.fitted_size = None;
+            self.map.manual = false;
             cx.notify();
         }
     }
@@ -232,14 +337,7 @@ impl AppView {
     // ----- map ------------------------------------------------------------
 
     fn map_viewport(&self) -> (f32, f32) {
-        if self.tab == Tab::Map {
-            return (1390.0, 590.0);
-        }
-        let bounds = self
-            .map_bounds
-            .lock()
-            .ok()
-            .and_then(|slot| slot.clone());
+        let bounds = self.map_bounds.lock().ok().and_then(|slot| slot.clone());
         match bounds {
             Some(bounds) => (
                 f32::from(bounds.size.width).max(50.0),
@@ -264,8 +362,14 @@ impl AppView {
                 (old_width - width).abs() > 2.0 || (old_height - height).abs() > 2.0
             })
             .unwrap_or(true);
-        if self.map.fitted != Some(index) || size_changed {
-            self.map.fit(index, session.track_bounds, width, height);
+        // A deliberate pan/zoom should survive panel resizes; switching file
+        // or scope still resets `fitted` and frames the new route.
+        if self.map.fitted != Some(index) || (size_changed && !self.map.manual) {
+            let bounds = self
+                .current_segment()
+                .and_then(|segment| segment.track_bounds)
+                .or(session.track_bounds);
+            self.map.fit(index, bounds, width, height);
         }
         for key in self.map.visible_tiles(width, height) {
             if self.map.tiles.contains_key(&key)
@@ -304,21 +408,23 @@ impl AppView {
         .detach();
     }
 
-    /// Position in the track list of a record index, when that record has GPS.
-    fn track_position(&self, session: &Session, record: usize) -> Option<usize> {
-        let position = session.track.partition_point(|point| point.index < record);
-        (position < session.track.len() && session.track[position].index == record)
-            .then_some(position)
-    }
-
     fn map_spec(&self) -> Option<MapSpec> {
         let session = self.current()?;
-        let (width, height) = self.map_viewport();
+        let segment = self.current_segment();
+        let track = segment
+            .map(|segment| segment.track.clone())
+            .unwrap_or_else(|| session.track.clone());
         let values: Arc<Vec<f32>> = Arc::new(
-            session
-                .track
+            track
                 .iter()
-                .map(|point| session.metric_norm(self.map_metric, point.index) as f32)
+                .map(|point| {
+                    segment
+                        .map(|segment| {
+                            segment.metric_norm(&session.activity, self.map_metric, point.index)
+                        })
+                        .unwrap_or_else(|| session.metric_norm(self.map_metric, point.index))
+                        as f32
+                })
                 .collect(),
         );
         let lap_starts: Arc<Vec<usize>> = Arc::new(
@@ -326,18 +432,31 @@ impl AppView {
                 .activity
                 .laps
                 .iter()
-                .filter_map(|lap| self.track_position(session, lap.record_start))
+                .filter(|lap| {
+                    self.scope.is_none_or(|scope| {
+                        lap.session_index
+                            .is_none_or(|lap_session| lap_session == scope)
+                    })
+                })
+                .filter_map(|lap| {
+                    let position = track.partition_point(|point| point.index < lap.record_start);
+                    (position < track.len() && track[position].index == lap.record_start)
+                        .then_some(position)
+                })
                 .collect(),
         );
         let cursor_index = self
             .cursor
             .and_then(|t| session.record_index_at(t))
-            .and_then(|record| self.track_position(session, record));
+            .and_then(|record| {
+                let position = track.partition_point(|point| point.index < record);
+                (position < track.len() && track[position].index == record).then_some(position)
+            });
         Some(MapSpec {
             zoom: self.map.zoom,
-            origin: self.map.origin(width, height),
+            center: self.map.center,
             tiles: Arc::new(self.map.tiles.clone()),
-            track: session.track.clone(),
+            track,
             values,
             lap_starts,
             cursor_index,
@@ -364,6 +483,7 @@ impl AppView {
         let dy = f32::from(event.position.y - start.y);
         if self.map.moved || dx.abs() + dy.abs() > 3.0 {
             self.map.moved = true;
+            self.map.manual = true;
             let (width, height) = self.map_viewport();
             self.map.center = center;
             self.map.pan(dx, dy, width, height);
@@ -371,11 +491,11 @@ impl AppView {
         }
     }
 
-    fn on_map_up(&mut self, _event: &MouseUpEvent, cx: &mut Context<Self>) {
+    fn on_map_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let was_click = self.map.drag.is_some() && !self.map.moved;
         self.map.drag = None;
         if was_click {
-            self.pick_track_point(cx);
+            self.pick_track_point(event.position, cx);
         }
         cx.notify();
     }
@@ -396,28 +516,36 @@ impl AppView {
             f32::from(event.position.y - bounds.origin.y),
         );
         let (width, height) = self.map_viewport();
-        self.map.zoom_by(if delta < 0.0 { 1 } else { -1 }, anchor, width, height);
+        self.map
+            .zoom_by(if delta < 0.0 { 1 } else { -1 }, anchor, width, height);
+        self.map.manual = true;
         cx.notify();
     }
 
     /// Move the cursor to the track point nearest to the pointer.
-    fn pick_track_point(&mut self, cx: &mut Context<Self>) {
+    fn pick_track_point(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(session) = self.current() else {
             return;
         };
         let Some(bounds) = self.map_bounds.lock().ok().and_then(|slot| slot.clone()) else {
             return;
         };
+        let width = f32::from(bounds.size.width).max(50.0);
+        let height = f32::from(bounds.size.height).max(50.0);
         let Some(spec) = self.map_spec() else {
             return;
         };
         let pointer = (
-            f32::from(self.map.drag.map(|d| d.0.x).unwrap_or(bounds.origin.x) - bounds.origin.x),
-            f32::from(self.map.drag.map(|d| d.0.y).unwrap_or(bounds.origin.y) - bounds.origin.y),
+            f32::from(position.x - bounds.origin.x),
+            f32::from(position.y - bounds.origin.y),
         );
         let mut best: Option<(f32, usize)> = None;
-        for (index, point) in session.track.iter().enumerate() {
-            let (x, y) = spec.project_point(point.lat, point.lon);
+        let track = self
+            .current_segment()
+            .map(|segment| segment.track.clone())
+            .unwrap_or_else(|| session.track.clone());
+        for (index, point) in track.iter().enumerate() {
+            let (x, y) = spec.project_point(point.lat, point.lon, width, height);
             let distance = (x - pointer.0).powi(2) + (y - pointer.1).powi(2);
             if best.is_none_or(|(d, _)| distance < d) {
                 best = Some((distance, index));
@@ -425,7 +553,7 @@ impl AppView {
         }
         if let Some((distance, index)) = best {
             if distance <= 30.0 * 30.0 {
-                self.cursor = Some(session.track[index].t);
+                self.cursor = Some(track[index].t);
                 cx.notify();
             }
         }
@@ -485,7 +613,7 @@ impl AppView {
 
     // ----- pieces ---------------------------------------------------------
 
-    fn metric_tile(label: &str, value: String, unit: &str, cx: &App) -> AnyElement {
+    fn metric_tile(label: &str, value: String, unit: &str, cx: &App, compact: bool) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         v_flex()
             .flex_1()
@@ -502,14 +630,16 @@ impl AppView {
                 h_flex()
                     .items_baseline()
                     .gap_1()
-                    .child(div().text_2xl().font_semibold().truncate().child(value))
+                    .child(
+                        div()
+                            .when(compact, |this| this.text_xl())
+                            .when(!compact, |this| this.text_2xl())
+                            .font_semibold()
+                            .truncate()
+                            .child(value),
+                    )
                     .when(!unit.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(unit.to_string()),
-                        )
+                        this.child(div().text_xs().text_color(muted).child(unit.to_string()))
                     }),
             )
             .into_any_element()
@@ -533,20 +663,650 @@ impl AppView {
             .into_any_element()
     }
 
+    fn data_stat_card(
+        label: &str,
+        value: String,
+        unit: &str,
+        detail: String,
+        cx: &App,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().tab_bar)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .truncate()
+                    .child(label.to_string()),
+            )
+            .child(
+                h_flex()
+                    .items_baseline()
+                    .gap_1()
+                    .child(div().text_lg().font_semibold().truncate().child(value))
+                    .when(!unit.is_empty(), |this| {
+                        this.child(div().text_xs().text_color(muted).child(unit.to_string()))
+                    }),
+            )
+            .child(div().text_xs().text_color(muted).truncate().child(detail))
+            .into_any_element()
+    }
+
+    fn channel_tint(source: ChannelSource) -> Hsla {
+        match source {
+            ChannelSource::Native => theme::hex(theme::SPEED),
+            ChannelSource::Developer => theme::hex(0xA78BFA),
+            ChannelSource::Hrv => theme::hex(theme::HEART_RATE),
+            ChannelSource::Derived => theme::hex(theme::CADENCE),
+            ChannelSource::Estimated => theme::hex(theme::TEMPERATURE),
+        }
+    }
+
+    fn channel_row(&self, channel: &ChannelDescriptor, cx: &App) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let tint = Self::channel_tint(channel.source);
+        let name = i18n::channel_name(self.language, channel);
+        let source = i18n::channel_source_label(self.language, channel.source);
+        let coverage_text = channel
+            .coverage
+            .map(format::percent)
+            .unwrap_or_else(|| i18n::tr(self.language, "聚合", "Aggregate").to_string());
+        let sample_text = match (channel.sample_count, channel.expected_samples) {
+            (count, Some(expected)) => format!("{count} / {expected}"),
+            (count, None) => {
+                if self.language == Language::Chinese {
+                    format!("{count} 个 RR 样本")
+                } else {
+                    format!("{count} RR samples")
+                }
+            }
+        };
+        let bar_share = if channel.has_data() {
+            channel.coverage.unwrap_or(1.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap_3()
+            .py_1()
+            .child(
+                div()
+                    .w(px(8.))
+                    .h(px(8.))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .bg(tint),
+            )
+            .child(
+                v_flex()
+                    .w(px(190.))
+                    .flex_shrink_0()
+                    .min_w_0()
+                    .gap_1()
+                    .child(div().text_xs().font_semibold().truncate().child(name))
+                    .when(channel.developer_application.is_some(), |this| {
+                        this.child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .truncate()
+                                .child(channel.developer_application.clone().unwrap_or_default()),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .w(px(88.))
+                    .flex_shrink_0()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(tint.opacity(0.14))
+                    .text_xs()
+                    .text_color(tint)
+                    .child(source),
+            )
+            .child(
+                div()
+                    .w(px(60.))
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(channel.unit.clone()),
+            )
+            .child(
+                div()
+                    .w(px(104.))
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(sample_text),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(6.))
+                    .rounded_full()
+                    .bg(cx.theme().background)
+                    .when(bar_share > 0.0, |this| {
+                        this.child(
+                            div()
+                                .h_full()
+                                .min_w(px(2.))
+                                .rounded_full()
+                                .bg(tint)
+                                .w(relative(bar_share as f32)),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .w(px(58.))
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_right()
+                    .text_color(if channel.has_data() {
+                        cx.theme().foreground
+                    } else {
+                        muted
+                    })
+                    .child(coverage_text),
+            )
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insight_card(
+        id: &'static str,
+        title: String,
+        body: String,
+        tag: &'static str,
+        color: Hsla,
+        action: InsightAction,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        h_flex()
+            .id(id)
+            .flex_1()
+            .min_w(px(230.))
+            .items_start()
+            .gap_3()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(color.opacity(0.26))
+            .bg(cx.theme().tab_bar)
+            .cursor_pointer()
+            .on_click(
+                cx.listener(move |this, _event: &ClickEvent, _window, cx| match action {
+                    InsightAction::AnalysisRange(start, end) => {
+                        this.range = (start, end.max(start + 1.0));
+                        this.selection = Some((start, end));
+                        this.tab = Tab::Analysis;
+                        cx.notify();
+                    }
+                    InsightAction::Open(tab) => {
+                        this.tab = tab;
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(color.opacity(0.16))
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(color)
+                    .child(tag),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(div().text_sm().font_semibold().truncate().child(title))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(body),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn insight_cards(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(session) = self.current() else {
+            return div().into_any_element();
+        };
+        let segment = self.current_segment();
+        let summary = segment
+            .map(|segment| &segment.summary)
+            .unwrap_or(&session.summary);
+        let intervals = segment
+            .map(|segment| segment.intervals.as_slice())
+            .unwrap_or(session.intervals.as_slice());
+        let power_curve = segment
+            .map(|segment| segment.power_curve.as_slice())
+            .unwrap_or(session.power_curve.as_slice());
+        let language = self.language;
+        let health = &session.channels.health;
+        let mut cards = Vec::new();
+
+        // Evidence card 1: the strongest explainable work interval, or a best
+        // sustained effort when no automatic interval passes the threshold.
+        if let Some(interval) = intervals.iter().max_by(|a, b| {
+            a.avg_power
+                .unwrap_or(a.avg_heart_rate.unwrap_or(0.0))
+                .partial_cmp(&b.avg_power.unwrap_or(b.avg_heart_rate.unwrap_or(0.0)))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        }) {
+            let output = interval
+                .avg_power
+                .map(|value| format!("{} W", format::integer(value)))
+                .or_else(|| {
+                    interval
+                        .avg_heart_rate
+                        .map(|value| format!("{} bpm", format::integer(value)))
+                })
+                .unwrap_or_else(|| i18n::tr(language, "无功率/心率", "No power/HR").to_string());
+            let title = if language == Language::Chinese {
+                format!("{} · 关键区间", interval.label)
+            } else {
+                format!("{} · key interval", interval.label)
+            };
+            let body = if language == Language::Chinese {
+                format!(
+                    "{}–{} · {} · {output} · 置信度 {}%",
+                    format::duration(interval.start_t),
+                    format::duration(interval.end_t),
+                    format::duration(interval.duration),
+                    interval.confidence
+                )
+            } else {
+                format!(
+                    "{}–{} · {} · {output} · {}% confidence",
+                    format::duration(interval.start_t),
+                    format::duration(interval.end_t),
+                    format::duration(interval.duration),
+                    interval.confidence
+                )
+            };
+            cards.push(Self::insight_card(
+                "insight-interval",
+                title,
+                body,
+                i18n::tr(language, "区间", "Interval"),
+                theme::hex(theme::POWER),
+                InsightAction::AnalysisRange(interval.start_t, interval.end_t),
+                cx,
+            ));
+        } else if let Some(effort) = power_curve
+            .iter()
+            .find(|effort| effort.seconds == 300)
+            .or_else(|| power_curve.last())
+        {
+            let title = if language == Language::Chinese {
+                format!("{} 最佳输出", format::duration(effort.seconds as f64))
+            } else {
+                format!("Best {} effort", format::duration(effort.seconds as f64))
+            };
+            let body = if language == Language::Chinese {
+                format!(
+                    "{} W · 起点 {} · 点击从时间轴定位",
+                    format::integer(effort.value),
+                    format::duration(effort.start_t)
+                )
+            } else {
+                format!(
+                    "{} W · starts at {} · click to inspect the timeline",
+                    format::integer(effort.value),
+                    format::duration(effort.start_t)
+                )
+            };
+            cards.push(Self::insight_card(
+                "insight-best-effort",
+                title,
+                body,
+                "PDC",
+                theme::hex(theme::POWER),
+                InsightAction::AnalysisRange(
+                    effort.start_t,
+                    effort.start_t + effort.seconds as f64,
+                ),
+                cx,
+            ));
+        }
+
+        // Evidence card 2: training load with explicit threshold provenance, or
+        // a factual HR summary when power/TSS cannot be calculated.
+        if let Some(tss) = summary.tss {
+            let source = match session.athlete.ftp_source {
+                ValueSource::FromFile => i18n::tr(language, "来自文件 FTP", "FTP from file"),
+                ValueSource::Estimated => i18n::tr(language, "FTP 自动估算", "estimated FTP"),
+                ValueSource::User => i18n::tr(language, "手动 FTP", "manual FTP"),
+            };
+            let title = i18n::tr(language, "训练负荷估算", "Estimated training load").to_string();
+            let body = format!(
+                "{tss} TSS · IF {} · {source}",
+                summary
+                    .intensity_factor
+                    .map(|value| format!("{value:.2}"))
+                    .unwrap_or_else(|| "--".to_string())
+            );
+            cards.push(Self::insight_card(
+                "insight-load",
+                title,
+                body,
+                "TSS",
+                theme::hex(theme::TEMPERATURE),
+                InsightAction::Open(Tab::Zones),
+                cx,
+            ));
+        } else if let (Some(avg), Some(max)) = (summary.avg_heart_rate, summary.max_heart_rate) {
+            let title = i18n::tr(language, "心率区间依据", "Heart-rate evidence").to_string();
+            let body = if language == Language::Chinese {
+                format!(
+                    "平均 {} bpm · 最高 {} bpm · 最高心率由记录峰值估算，非医学评估",
+                    format::integer(avg),
+                    format::integer(max)
+                )
+            } else {
+                format!(
+                    "Avg {} bpm · max {} bpm · max HR estimated from observed peak, not a medical assessment",
+                    format::integer(avg),
+                    format::integer(max)
+                )
+            };
+            cards.push(Self::insight_card(
+                "insight-heart-rate",
+                title,
+                body,
+                "HR",
+                theme::hex(theme::HEART_RATE),
+                InsightAction::Open(Tab::Zones),
+                cx,
+            ));
+        }
+
+        // Evidence card 3: trust and completeness. Warnings win over optional
+        // HRV/event context so the user sees what could change interpretation.
+        if let Some(issue) = health
+            .issues
+            .iter()
+            .find(|issue| !matches!(issue.severity, HealthSeverity::Info))
+        {
+            let title = i18n::health_issue_label(language, issue.code).to_string();
+            let detail = health_issue_detail(language, issue, health);
+            let body = if language == Language::Chinese {
+                format!("{} · 点击进入 FIT 数据健康中心", detail)
+            } else {
+                format!("{} · open FIT Data health for evidence", detail)
+            };
+            cards.push(Self::insight_card(
+                "insight-health",
+                title,
+                body,
+                i18n::tr(language, "质量", "Quality"),
+                theme::hex(theme::TEMPERATURE),
+                InsightAction::Open(Tab::Data),
+                cx,
+            ));
+        } else if let Some(hrv) = &session.channels.hrv {
+            let title = i18n::tr(language, "HRV 数据可用", "HRV available").to_string();
+            let body = if language == Language::Chinese {
+                format!(
+                    "{} 个 RR 样本 · SDNN {} ms · RMSSD {} ms · 独立轨道，不与 record 混轴",
+                    hrv.rr_count,
+                    hrv.sdnn_ms
+                        .map(|value| format!("{value:.1}"))
+                        .unwrap_or_else(|| "--".to_string()),
+                    hrv.rmssd_ms
+                        .map(|value| format!("{value:.1}"))
+                        .unwrap_or_else(|| "--".to_string())
+                )
+            } else {
+                format!(
+                    "{} RR samples · SDNN {} ms · RMSSD {} ms · separate track, never mixed with records",
+                    hrv.rr_count,
+                    hrv.sdnn_ms
+                        .map(|value| format!("{value:.1}"))
+                        .unwrap_or_else(|| "--".to_string()),
+                    hrv.rmssd_ms
+                        .map(|value| format!("{value:.1}"))
+                        .unwrap_or_else(|| "--".to_string())
+                )
+            };
+            cards.push(Self::insight_card(
+                "insight-hrv",
+                title,
+                body,
+                "HRV",
+                theme::hex(theme::SPEED),
+                InsightAction::Open(Tab::Data),
+                cx,
+            ));
+        } else {
+            let title = i18n::tr(language, "数据完整性", "Data integrity").to_string();
+            let interval = health
+                .median_interval
+                .map(|value| format!("{value:.1} s"))
+                .unwrap_or_else(|| "--".to_string());
+            let body = if language == Language::Chinese {
+                format!(
+                    "质量 {}% · {} 个通道有数据 · 中位采样间隔 {interval}",
+                    health.quality_score, health.present_channels
+                )
+            } else {
+                format!(
+                    "{}% quality · {} channels with data · median interval {interval}",
+                    health.quality_score, health.present_channels
+                )
+            };
+            cards.push(Self::insight_card(
+                "insight-data",
+                title,
+                body,
+                i18n::tr(language, "质量", "Quality"),
+                theme::hex(theme::CADENCE),
+                InsightAction::Open(Tab::Data),
+                cx,
+            ));
+        }
+
+        h_flex()
+            .w_full()
+            .items_stretch()
+            .gap_3()
+            .children(cards)
+            .into_any_element()
+    }
+
+    fn interval_rows(&self, intervals: &[Interval], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let language = self.language;
+        let muted = cx.theme().muted_foreground;
+        intervals
+            .iter()
+            .map(|interval| {
+                let id = interval.id;
+                let start_t = interval.start_t;
+                let end_t = interval.end_t;
+                let duration = format::duration(interval.duration);
+                let average_power = interval
+                    .avg_power
+                    .map(|value| format!("{} W", format::integer(value)))
+                    .unwrap_or_else(|| "--".to_string());
+                let normalized = interval
+                    .normalized_power
+                    .map(|value| format!("{} W", format::integer(value)))
+                    .unwrap_or_else(|| "--".to_string());
+                let heart_rate = interval
+                    .avg_heart_rate
+                    .map(|value| format!("{} bpm", format::integer(value)))
+                    .unwrap_or_else(|| "--".to_string());
+                let confidence = interval.confidence as f32 / 100.0;
+                let evidence = interval
+                    .evidence
+                    .first()
+                    .map(|code| i18n::evidence_label(language, code))
+                    .unwrap_or("");
+                let subtitle = if evidence.is_empty() {
+                    i18n::interval_source_label(language, interval.source).to_string()
+                } else {
+                    format!(
+                        "{} · {}",
+                        i18n::interval_source_label(language, interval.source),
+                        evidence
+                    )
+                };
+                let confidence_color = if interval.confidence >= 75 {
+                    theme::hex(theme::CADENCE)
+                } else if interval.confidence >= 50 {
+                    theme::hex(theme::POWER)
+                } else {
+                    theme::hex(theme::HEART_RATE)
+                };
+                h_flex()
+                    .id(("detected-interval", id))
+                    .w_full()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background.opacity(0.42))
+                    .cursor_pointer()
+                    .child(
+                        v_flex()
+                            .w(px(136.))
+                            .flex_shrink_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .child(interval.label.clone()),
+                            )
+                            .child(div().text_xs().text_color(muted).truncate().child(subtitle)),
+                    )
+                    .child(
+                        v_flex()
+                            .w(px(112.))
+                            .flex_shrink_0()
+                            .gap_1()
+                            .child(div().text_xs().font_semibold().child(format!(
+                                "{} – {}",
+                                format::duration(start_t),
+                                format::duration(end_t)
+                            )))
+                            .child(div().text_xs().text_color(muted).child(duration)),
+                    )
+                    .child(Self::cell(average_power, 78.0, true, cx))
+                    .child(Self::cell(normalized, 78.0, false, cx))
+                    .child(Self::cell(heart_rate, 84.0, false, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(8.))
+                            .rounded_full()
+                            .bg(cx.theme().muted)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .min_w(px(2.))
+                                    .rounded_full()
+                                    .bg(confidence_color)
+                                    .w(relative(confidence)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(42.))
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_right()
+                            .font_semibold()
+                            .child(format!("{}%", interval.confidence)),
+                    )
+                    .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        this.range = (start_t, end_t.max(start_t + 1.0));
+                        this.tab = Tab::Analysis;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect()
+    }
     fn overview_hero(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(session) = self.current() else {
             return div().into_any_element();
         };
-        let s = &session.summary;
+        let segment = self.current_segment();
+        let s = segment
+            .map(|segment| &segment.summary)
+            .unwrap_or(&session.summary);
         let muted = cx.theme().muted_foreground;
         let language = self.language;
-        let pace = session.pace;
+        let pace = segment.map(|segment| segment.pace).unwrap_or(session.pace);
+        let health = &session.channels.health;
+        let score_color = if health.quality_score >= 85 {
+            theme::hex(theme::CADENCE)
+        } else if health.quality_score >= 70 {
+            theme::hex(theme::ACCENT)
+        } else {
+            theme::hex(theme::HEART_RATE)
+        };
+        let declared_segments = session.activity.sessions.len();
+        let segment_badge = if let Some(segment) = segment {
+            Some(format!(
+                "S{} · {}",
+                segment.index + 1,
+                i18n::sport_label(language, segment.sport)
+            ))
+        } else if declared_segments > 1 {
+            Some(if language == Language::Chinese {
+                format!("{declared_segments} 段 Session")
+            } else {
+                format!("{declared_segments} sessions")
+            })
+        } else {
+            None
+        };
         let map_height = (self.overview_top_height - 124.0).max(80.0);
-        let speed_label = if pace { i18n::tr(language, "平均配速", "Avg pace") } else { i18n::tr(language, "平均速度", "Avg speed") };
+        let compact = self.overview_top_height < 344.0;
+        let speed_label = if pace {
+            i18n::tr(language, "平均配速", "Avg pace")
+        } else {
+            i18n::tr(language, "平均速度", "Avg speed")
+        };
         let speed_unit = if pace { "/km" } else { "km/h" };
         let speed_value = s
             .avg_speed
-            .map(|v| if pace { format::pace(v) } else { format::speed(v) })
+            .map(|v| {
+                if pace {
+                    format::pace(v)
+                } else {
+                    format::speed(v)
+                }
+            })
             .unwrap_or_else(|| "--".to_string());
         let optional = |value: Option<f64>, f: fn(f64) -> String| {
             value.map(f).unwrap_or_else(|| "--".to_string())
@@ -554,7 +1314,6 @@ impl AppView {
         let tss = optional(s.tss, format::integer);
         let intensity = optional(s.intensity_factor, |v| format!("{v:.2}"));
         let calories = optional(s.calories, format::integer);
-
 
         let route = v_flex()
             .flex_1()
@@ -565,21 +1324,24 @@ impl AppView {
                 h_flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_xs().font_semibold().child(i18n::tr(language, "路线", "Route")))
                     .child(
                         div()
                             .text_xs()
-                            .text_color(muted)
-                            .child(i18n::tr(language, "滚轮缩放 · 拖动平移", "Scroll to zoom · Drag to pan")),
-                    ),
+                            .font_semibold()
+                            .child(i18n::tr(language, "路线", "Route")),
+                    )
+                    .child(div().text_xs().text_color(muted).child(i18n::tr(
+                        language,
+                        "滚轮缩放 · 拖动平移",
+                        "Scroll to zoom · Drag to pan",
+                    ))),
             )
             .child(self.map_toolbar(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.map_element("map-overview", Some(map_height), cx)),
-            );
+            .child(div().flex_1().min_h_0().child(self.map_element(
+                "map-overview",
+                Some(map_height),
+                cx,
+            )));
 
         let load_unit = if intensity == "--" {
             "TSS".to_string()
@@ -591,6 +1353,7 @@ impl AppView {
             format::elevation(s.ascent),
             "m",
             cx,
+            compact,
         )];
         let mut second_row = Vec::new();
         if s.avg_power.is_some() {
@@ -599,18 +1362,21 @@ impl AppView {
                 tss,
                 &load_unit,
                 cx,
+                compact,
             ));
             second_row.push(Self::metric_tile(
                 i18n::tr(language, "平均心率", "Avg heart rate"),
                 optional(s.avg_heart_rate, format::integer),
                 "bpm",
                 cx,
+                compact,
             ));
             second_row.push(Self::metric_tile(
                 i18n::tr(language, "热量", "Calories"),
                 calories,
                 "kcal",
                 cx,
+                compact,
             ));
         } else {
             first_row.push(Self::metric_tile(
@@ -618,18 +1384,21 @@ impl AppView {
                 optional(s.avg_heart_rate, format::integer),
                 "bpm",
                 cx,
+                compact,
             ));
             second_row.push(Self::metric_tile(
                 i18n::tr(language, "热量", "Calories"),
                 calories,
                 "kcal",
                 cx,
+                compact,
             ));
             second_row.push(Self::metric_tile(
                 i18n::tr(language, "平均踏频", "Avg cadence"),
                 optional(s.avg_cadence, format::integer),
                 "rpm",
                 cx,
+                compact,
             ));
         }
 
@@ -637,21 +1406,27 @@ impl AppView {
             .w(px(320.))
             .h_full()
             .flex_shrink_0()
-            .gap_3()
-            .p_3()
+            .when(compact, |this| this.gap_2().p_2())
+            .when(!compact, |this| this.gap_3().p_3())
             .border_l_1()
             .border_color(cx.theme().border)
             .child(
                 v_flex()
                     .gap_1()
-                    .child(div().text_xs().text_color(muted).child(i18n::tr(language, "距离", "Distance")))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(i18n::tr(language, "距离", "Distance")),
+                    )
                     .child(
                         h_flex()
                             .items_baseline()
                             .gap_2()
                             .child(
                                 div()
-                                    .text_2xl()
+                                    .when(compact, |this| this.text_xl())
+                                    .when(!compact, |this| this.text_2xl())
                                     .font_semibold()
                                     .child(format::distance_km(s.distance)),
                             )
@@ -666,8 +1441,15 @@ impl AppView {
                         format::duration(s.moving_time),
                         "",
                         cx,
+                        compact,
                     ))
-                    .child(Self::metric_tile(speed_label, speed_value, speed_unit, cx)),
+                    .child(Self::metric_tile(
+                        speed_label,
+                        speed_value,
+                        speed_unit,
+                        cx,
+                        compact,
+                    )),
             )
             .child(h_flex().gap_4().children(first_row))
             .child(h_flex().gap_4().children(second_row))
@@ -689,16 +1471,51 @@ impl AppView {
                     .px_3()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(div().text_xs().font_semibold().child(i18n::tr(self.language, "活动概览", "Activity overview")))
+                    .child(div().text_xs().font_semibold().child(i18n::tr(
+                        self.language,
+                        "活动概览",
+                        "Activity overview",
+                    )))
                     .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .bg(theme::hex(theme::ACCENT).opacity(0.14))
-                            .text_xs()
-                            .text_color(theme::hex(theme::ACCENT))
-                            .child("FIT"),
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .when(segment_badge.is_some(), |this| {
+                                this.child(
+                                    div()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(theme::hex(theme::ALTITUDE).opacity(0.16))
+                                        .text_xs()
+                                        .text_color(theme::hex(theme::ALTITUDE))
+                                        .child(segment_badge.unwrap_or_default()),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(score_color.opacity(0.14))
+                                    .text_xs()
+                                    .text_color(score_color)
+                                    .child(format!(
+                                        "{} {}%",
+                                        i18n::tr(language, "数据质量", "Quality"),
+                                        health.quality_score
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(theme::hex(theme::ACCENT).opacity(0.14))
+                                    .text_xs()
+                                    .text_color(theme::hex(theme::ACCENT))
+                                    .child("FIT"),
+                            ),
                     ),
             )
             .child(
@@ -713,7 +1530,7 @@ impl AppView {
     }
     fn chart_section(
         &self,
-        ids: &[&'static str],
+        ids: &[&str],
         height: f32,
         title: &str,
         detail: &str,
@@ -749,42 +1566,69 @@ impl AppView {
                 .bg(cx.theme().muted)
                 .text_xs()
                 .text_color(muted)
-                .child(i18n::tr(language, "把鼠标移到图表上查看该时刻的数值；在图表上拖动可放大，双击还原", "Hover charts for values; drag to zoom and double-click to reset"))
+                .child(i18n::tr(
+                    language,
+                    "把鼠标移到图表上查看该时刻的数值；在图表上拖动可放大，双击还原",
+                    "Hover charts for values; drag to zoom and double-click to reset",
+                ))
                 .into_any_element();
         };
         let Some(index) = session.record_index_at(cursor) else {
             return div().into_any_element();
         };
         let record = &session.activity.records[index];
-        let pace = session.pace;
+        let pace = self
+            .current_segment()
+            .map(|segment| segment.pace)
+            .unwrap_or(session.pace);
         let mut items = vec![
-            (i18n::tr(language, "时间", "Time"), format::duration(cursor), ""),
             (
-                i18n::tr(language, "距离", "Distance"),
+                i18n::tr(language, "时间", "Time").to_string(),
+                format::duration((cursor - self.scope_origin()).max(0.0)),
+                String::new(),
+            ),
+            (
+                i18n::tr(language, "距离", "Distance").to_string(),
                 record.distance.map(format::distance_km).unwrap_or_default(),
-                "km",
+                "km".to_string(),
             ),
         ];
         if let Some(speed) = record.speed {
             items.push((
-                if pace { i18n::tr(language, "配速", "Pace") } else { i18n::tr(language, "速度", "Speed") },
+                if pace {
+                    i18n::tr(language, "配速", "Pace")
+                } else {
+                    i18n::tr(language, "速度", "Speed")
+                }
+                .to_string(),
                 if pace {
                     format::pace(speed)
                 } else {
                     format::speed(speed)
                 },
-                if pace { "/km" } else { "km/h" },
+                if pace { "/km" } else { "km/h" }.to_string(),
             ));
         }
         for (label, value, unit) in [
             (i18n::tr(language, "功率", "Power"), record.power, "W"),
-            (i18n::tr(language, "心率", "Heart rate"), record.heart_rate, "bpm"),
+            (
+                i18n::tr(language, "心率", "Heart rate"),
+                record.heart_rate,
+                "bpm",
+            ),
             (i18n::tr(language, "踏频", "Cadence"), record.cadence, "rpm"),
             (i18n::tr(language, "海拔", "Altitude"), record.altitude, "m"),
         ] {
             if let Some(value) = value {
-                items.push((label, format::integer(value), unit));
+                items.push((label.to_string(), format::integer(value), unit.to_string()));
             }
+        }
+        for sample in &record.developer_fields {
+            items.push((
+                format!("{} · DEV", sample.name),
+                format::one_decimal(sample.value),
+                String::new(),
+            ));
         }
         h_flex()
             .flex_wrap()
@@ -799,7 +1643,9 @@ impl AppView {
                     .items_baseline()
                     .child(div().text_xs().text_color(muted).child(label))
                     .child(div().text_sm().font_semibold().child(value))
-                    .child(div().text_xs().text_color(muted).child(unit))
+                    .when(!unit.is_empty(), |this| {
+                        this.child(div().text_xs().text_color(muted).child(unit))
+                    })
                     .into_any_element()
             }))
             .into_any_element()
@@ -816,14 +1662,28 @@ impl AppView {
         let show_axis = spec.show_x_axis;
         let pace = spec.pace;
         let spec_for_paint = spec;
+        let title = i18n::series_label(language, &series.id);
+        let source = i18n::channel_source_label(language, series.source);
         v_flex()
             .h(px(height))
             .child(
-                div()
+                h_flex()
                     .px_2()
+                    .items_center()
+                    .gap_2()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(format!("{} ({})", i18n::series_label(language, series.id), series.unit_label(pace))),
+                    .child(format!("{title} ({})", series.unit_label(pace)))
+                    .when(series.source != ChannelSource::Native, |this| {
+                        this.child(
+                            div()
+                                .px_1()
+                                .rounded_sm()
+                                .bg(Self::channel_tint(series.source).opacity(0.16))
+                                .text_color(Self::channel_tint(series.source))
+                                .child(source),
+                        )
+                    }),
             )
             .child(
                 div().flex_1().min_h_0().overflow_hidden().child(
@@ -844,28 +1704,66 @@ impl AppView {
             .into_any_element()
     }
 
-    fn charts_column(
-        &self,
-        ids: &[&'static str],
-        height: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn charts_column(&self, ids: &[&str], height: f32, cx: &mut Context<Self>) -> AnyElement {
         let Some(session) = self.current() else {
             return div().into_any_element();
         };
-        let lap_marks: Arc<Vec<f64>> = Arc::new(
+        let segment = self.current_segment();
+        let mut marks: Vec<f64> = session
+            .activity
+            .laps
+            .iter()
+            .filter(|lap| {
+                self.scope.is_none_or(|scope| {
+                    lap.session_index
+                        .is_none_or(|lap_session| lap_session == scope)
+                })
+            })
+            .map(|lap| lap.start_t)
+            .collect();
+        let intervals = segment
+            .map(|segment| segment.intervals.as_slice())
+            .unwrap_or(session.intervals.as_slice());
+        for interval in intervals {
+            marks.push(interval.start_t);
+            marks.push(interval.end_t);
+        }
+        marks.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        marks.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+        let lap_marks: Arc<Vec<f64>> = Arc::new(marks);
+        let event_marks: Arc<Vec<f64>> = Arc::new(
             session
                 .activity
-                .laps
+                .events
                 .iter()
-                .map(|lap| lap.start_t)
+                .filter_map(|event| event.t)
+                .filter(|t| {
+                    segment
+                        .map(|segment| *t >= segment.start_t && *t <= segment.end_t)
+                        .unwrap_or(true)
+                })
                 .collect(),
         );
+        let pace = segment.map(|segment| segment.pace).unwrap_or(session.pace);
+        let scope_bounds = segment.map(|segment| (segment.start_t, segment.end_t));
+        let visible_series: Vec<&Series> = ids
+            .iter()
+            .filter_map(|id| session.series.iter().find(|series| series.id == *id))
+            .filter(|series| match scope_bounds {
+                Some((start, end)) => {
+                    series
+                        .points
+                        .iter()
+                        .filter(|point| point.0 >= start && point.0 <= end)
+                        .count()
+                        >= 2
+                }
+                None => true,
+            })
+            .collect();
+        let visible_count = visible_series.len();
         let mut children = Vec::new();
-        for (position, id) in ids.iter().enumerate() {
-            let Some(series) = session.series.iter().find(|s| s.id == *id) else {
-                continue;
-            };
+        for (position, series) in visible_series.into_iter().enumerate() {
             let spec = ChartSpec {
                 series: series.clone(),
                 x_min: self.range.0,
@@ -873,9 +1771,12 @@ impl AppView {
                 cursor: self.cursor,
                 selection: self.selection,
                 lap_marks: lap_marks.clone(),
+                event_marks: event_marks.clone(),
+                time_origin: self.scope_origin(),
                 colors: ChartColors::dark(),
-                show_x_axis: position + 1 == ids.len(),
-                pace: session.pace,
+                show_x_axis: position + 1 == visible_count,
+                pace,
+                empty_label: i18n::tr(self.language, "无数据", "No data"),
             };
             children.push(Self::chart_card(
                 series,
@@ -900,22 +1801,20 @@ impl AppView {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                    this.on_chart_up(event, cx)
-                }),
+                cx.listener(|this, event: &MouseUpEvent, _window, cx| this.on_chart_up(event, cx)),
             )
             .children(children)
             .into_any_element()
     }
 
-    fn map_canvas(&self, width: f32, height: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn map_canvas(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(spec) = self.map_spec() else {
             return div().into_any_element();
         };
         let cell = self.map_bounds.clone();
-        let entity = cx.entity_id();
+        let view = cx.weak_entity();
         canvas(
-            move |bounds, _window, cx| {
+            move |bounds, window, _cx| {
                 let changed = match cell.lock() {
                     Ok(mut slot) => {
                         let changed = slot
@@ -927,41 +1826,36 @@ impl AppView {
                     Err(_) => false,
                 };
                 if changed {
-                    cx.notify(entity);
+                    // Bounds are only known during prepaint. Re-enter the view
+                    // on the next frame so fitting and tile requests use the
+                    // real map size instead of the fallback or prior tab size.
+                    let view = view.clone();
+                    window.on_next_frame(move |window, cx| {
+                        view.update(cx, |this, cx| {
+                            this.request_map_tiles(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                        window.refresh();
+                    });
                 }
                 bounds
             },
-            move |bounds, _state, window, _cx| map_view::paint_track(&spec, bounds, window),
+            move |bounds, _state, window, _cx| map_view::paint_map(&spec, bounds, window),
         )
-        .w(px(width))
-        .h(px(height))
+        .size_full()
         .into_any_element()
     }
 
-    fn map_element(&self, id: &'static str, height: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
-        let (viewport_width, viewport_height) = self.map_viewport();
-        let spec = self.map_spec();
-        let mut tile_layers = Vec::new();
-        if let Some(spec) = spec.as_ref() {
-            for key in self.map.visible_tiles(viewport_width, viewport_height) {
-                if let Some(image) = spec.tiles.get(&key) {
-                    let left = (key.x as f64 * 256.0 - spec.origin.0) as f32;
-                    let top = (key.y as f64 * 256.0 - spec.origin.1) as f32;
-                    tile_layers.push(
-                        img(image.clone())
-                            .absolute()
-                            .left(px(left))
-                            .top(px(top))
-                            .w(px(256.))
-                            .h(px(256.))
-                            .into_any_element(),
-                    );
-                }
-            }
-        }
-
+    fn map_element(
+        &self,
+        id: &'static str,
+        height: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut container = div()
             .id(id)
+            .w_full()
             .relative()
             .overflow_hidden()
             .rounded_md()
@@ -974,7 +1868,6 @@ impl AppView {
         };
 
         container
-            .children(tile_layers)
             .child(
                 div()
                     .absolute()
@@ -982,16 +1875,9 @@ impl AppView {
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .bg(cx.theme().background.opacity(0.40)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .child(self.map_canvas(viewport_width, viewport_height, cx)),
+                    .w_full()
+                    .h_full()
+                    .child(self.map_canvas(cx)),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -999,18 +1885,18 @@ impl AppView {
                     this.on_map_down(event, cx)
                 }),
             )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                this.on_map_move(event, cx)
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                    this.on_map_up(event, cx)
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                    this.on_map_move(event, cx)
                 }),
             )
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-                this.on_map_scroll(event, cx)
-            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _window, cx| this.on_map_up(event, cx)),
+            )
+            .on_scroll(
+                cx.listener(|this, event: &ScrollEvent, _window, cx| this.on_map_scroll(event, cx)),
+            )
             .child(
                 div()
                     .absolute()
@@ -1021,7 +1907,7 @@ impl AppView {
                     .bg(cx.theme().background.opacity(0.72))
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("© 高德地图 · OpenStreetMap"),
+                    .child("© Esri · HERE · Garmin · OpenStreetMap contributors"),
             )
             .into_any_element()
     }
@@ -1029,13 +1915,20 @@ impl AppView {
         let Some(session) = self.current() else {
             return div().into_any_element();
         };
+        let segment = self.current_segment();
         let muted = cx.theme().muted_foreground;
-        let (low, high) = session.metric_range(self.map_metric);
-        let pace = session.pace;
+        let (low, high) = segment
+            .map(|segment| segment.metric_range(self.map_metric))
+            .unwrap_or_else(|| session.metric_range(self.map_metric));
+        let pace = segment.map(|segment| segment.pace).unwrap_or(session.pace);
         h_flex()
             .gap_2()
             .items_center()
-            .child(div().text_xs().text_color(muted).child(i18n::tr(self.language, "轨迹着色", "Track color")))
+            .child(div().text_xs().text_color(muted).child(i18n::tr(
+                self.language,
+                "轨迹着色",
+                "Track color",
+            )))
             .children(MapMetric::ALL.iter().enumerate().map(|(index, metric)| {
                 let metric = *metric;
                 let selected = metric == self.map_metric;
@@ -1064,12 +1957,11 @@ impl AppView {
                     .into_any_element()
             }))
             .child(div().flex_1())
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(format!("{} {}", self.map_metric.format(low, pace), self.map_metric.unit(pace))),
-            )
+            .child(div().text_xs().text_color(muted).child(format!(
+                "{} {}",
+                self.map_metric.format(low, pace),
+                self.map_metric.unit(pace)
+            )))
             .child(
                 div()
                     .w(px(140.))
@@ -1081,12 +1973,11 @@ impl AppView {
                         linear_color_stop(theme::hex(0xEF4444), 1.0),
                     )),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(format!("{} {}", self.map_metric.format(high, pace), self.map_metric.unit(pace))),
-            )
+            .child(div().text_xs().text_color(muted).child(format!(
+                "{} {}",
+                self.map_metric.format(high, pace),
+                self.map_metric.unit(pace)
+            )))
             .into_any_element()
     }
 
@@ -1109,7 +2000,15 @@ impl AppView {
                     .items_center()
                     .py_1()
                     .child(div().w(px(12.)).h(px(12.)).rounded_full().bg(color))
-                    .child(div().w(px(92.)).text_sm().child(format!("Z{} {}", zone.index, if power { i18n::power_zone_name(self.language, zone.index) } else { i18n::heart_rate_zone_name(self.language, zone.index) })))
+                    .child(div().w(px(92.)).text_sm().child(format!(
+                        "Z{} {}",
+                        zone.index,
+                        if power {
+                            i18n::power_zone_name(self.language, zone.index)
+                        } else {
+                            i18n::heart_rate_zone_name(self.language, zone.index)
+                        }
+                    )))
                     .child(div().w(px(110.)).text_xs().text_color(muted).child(range))
                     .child(
                         div()
@@ -1177,18 +2076,16 @@ impl AppView {
                             .w(px(112.))
                             .flex_shrink_0()
                             .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .child(format!("Z{} {}", zone.index, if power { i18n::power_zone_name(self.language, zone.index) } else { i18n::heart_rate_zone_name(self.language, zone.index) })),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(range),
-                            ),
+                            .child(div().text_xs().font_semibold().child(format!(
+                                "Z{} {}",
+                                zone.index,
+                                if power {
+                                    i18n::power_zone_name(self.language, zone.index)
+                                } else {
+                                    i18n::heart_rate_zone_name(self.language, zone.index)
+                                }
+                            )))
+                            .child(div().text_xs().text_color(muted).child(range)),
                     )
                     .child(
                         div()
@@ -1248,18 +2145,44 @@ impl AppView {
         let Some(session) = self.current() else {
             return div().into_any_element();
         };
+        let (power_zones, heart_rate_zones) = match self.current_segment() {
+            Some(segment) => (
+                segment.power_zones.as_ref(),
+                segment.heart_rate_zones.as_ref(),
+            ),
+            None => (
+                session.power_zones.as_ref(),
+                session.heart_rate_zones.as_ref(),
+            ),
+        };
         let mut charts = Vec::new();
-        if let Some(data) = &session.power_zones {
-            charts.push(self.zone_bar_chart(i18n::tr(self.language, "功率区间", "Power zones"), data, "W", true, cx));
+        if let Some(data) = power_zones {
+            charts.push(self.zone_bar_chart(
+                i18n::tr(self.language, "功率区间", "Power zones"),
+                data,
+                "W",
+                true,
+                cx,
+            ));
         }
-        if let Some(data) = &session.heart_rate_zones {
-            charts.push(self.zone_bar_chart(i18n::tr(self.language, "心率区间", "Heart-rate zones"), data, "bpm", false, cx));
+        if let Some(data) = heart_rate_zones {
+            charts.push(self.zone_bar_chart(
+                i18n::tr(self.language, "心率区间", "Heart-rate zones"),
+                data,
+                "bpm",
+                false,
+                cx,
+            ));
         }
         if charts.is_empty() {
             return div()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(i18n::tr(self.language, "该活动没有功率或心率数据，无法计算区间分布", "This activity has no power or heart-rate data for zone analysis"))
+                .child(i18n::tr(
+                    self.language,
+                    "该活动没有功率或心率数据，无法计算区间分布",
+                    "This activity has no power or heart-rate data for zone analysis",
+                ))
                 .into_any_element();
         }
         h_flex()
@@ -1284,8 +2207,21 @@ impl AppView {
         };
         let muted = cx.theme().muted_foreground;
         let language = self.language;
-        let laps = &session.activity.laps;
-        let pace = session.pace;
+        let laps: Vec<_> = session
+            .activity
+            .laps
+            .iter()
+            .filter(|lap| {
+                self.scope.is_none_or(|scope| {
+                    lap.session_index
+                        .is_none_or(|lap_session| lap_session == scope)
+                })
+            })
+            .collect();
+        let pace = self
+            .current_segment()
+            .map(|segment| segment.pace)
+            .unwrap_or(session.pace);
         let use_power = laps.iter().any(|lap| lap.stats.avg_power.is_some());
         let peak = laps
             .iter()
@@ -1298,29 +2234,89 @@ impl AppView {
             })
             .fold(0.0, f64::max);
 
-        let mut rows = vec![
-            h_flex()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .text_color(muted)
-                .children(
-                    [
-                        (i18n::tr(language, "圈", "Lap"), 48.0),
-                        (i18n::tr(language, "时间", "Time"), 84.0),
-                        (i18n::tr(language, "距离", "Distance"), 84.0),
-                        (i18n::tr(language, "平均速度", "Avg speed"), 96.0),
-                        (i18n::tr(language, "平均功率", "Avg power"), 84.0),
-                        (i18n::tr(language, "标准化功率", "Normalized power"), 96.0),
-                        (i18n::tr(language, "平均心率", "Avg heart rate"), 84.0),
-                        (i18n::tr(language, "爬升", "Ascent"), 72.0),
-                    ]
-                    .into_iter()
-                    .map(|(label, width)| Self::cell(label.to_string(), width, false, cx)),
+        if laps.is_empty() {
+            let scoped = self.scope.is_some();
+            let title = i18n::tr(language, "此范围没有圈数据", "No laps in this range");
+            let detail = if scoped {
+                i18n::tr(
+                    language,
+                    "当前 Session 未声明 lap 消息。仍可在分析页查看完整时间轴与自动区间。",
+                    "This session contains no native lap messages. The full timeline and detected intervals remain available in Analysis.",
                 )
-                .child(div().flex_1().text_xs().child(if use_power { i18n::tr(language, "平均功率", "Avg power") } else { i18n::tr(language, "平均速度", "Avg speed") }))
-                .into_any_element(),
-        ];
+            } else {
+                i18n::tr(
+                    language,
+                    "文件未声明 lap 消息。仍可在分析页查看完整时间轴与自动区间。",
+                    "This file contains no native lap messages. The full timeline and detected intervals remain available in Analysis.",
+                )
+            };
+            return div()
+                .id("laps-scroll")
+                .flex_1()
+                .min_h_0()
+                .p_4()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .h_full()
+                        .min_h(px(280.))
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .px_6()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().tab_bar)
+                        .child(
+                            div()
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .bg(theme::hex(theme::ACCENT).opacity(0.14))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(theme::hex(theme::ACCENT))
+                                .child("LAP"),
+                        )
+                        .child(div().text_lg().font_semibold().child(title))
+                        .child(
+                            div()
+                                .max_w(px(560.))
+                                .text_center()
+                                .text_sm()
+                                .text_color(muted)
+                                .child(detail),
+                        ),
+                )
+                .into_any_element();
+        }
+
+        let mut rows = vec![h_flex()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .text_color(muted)
+            .children(
+                [
+                    (i18n::tr(language, "圈", "Lap"), 48.0),
+                    (i18n::tr(language, "时间", "Time"), 84.0),
+                    (i18n::tr(language, "距离", "Distance"), 84.0),
+                    (i18n::tr(language, "平均速度", "Avg speed"), 96.0),
+                    (i18n::tr(language, "平均功率", "Avg power"), 84.0),
+                    (i18n::tr(language, "标准化功率", "Normalized power"), 96.0),
+                    (i18n::tr(language, "平均心率", "Avg heart rate"), 84.0),
+                    (i18n::tr(language, "爬升", "Ascent"), 72.0),
+                ]
+                .into_iter()
+                .map(|(label, width)| Self::cell(label.to_string(), width, false, cx)),
+            )
+            .child(div().flex_1().text_xs().child(if use_power {
+                i18n::tr(language, "相对功率", "Relative power")
+            } else {
+                i18n::tr(language, "相对速度", "Relative speed")
+            }))
+            .into_any_element()];
 
         for lap in laps {
             let stats = &lap.stats;
@@ -1361,7 +2357,10 @@ impl AppView {
                             cx,
                         ),
                         Self::cell(
-                            stats.avg_power.map(format::integer).unwrap_or_else(|| "--".into()),
+                            stats
+                                .avg_power
+                                .map(format::integer)
+                                .unwrap_or_else(|| "--".into()),
                             84.0,
                             false,
                             cx,
@@ -1419,24 +2418,52 @@ impl AppView {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(i18n::tr(language, "点击某一圈可把图表缩放到该圈，并在分析页查看", "Click a lap to zoom the charts and open Analysis")),
-                    )
+                    .child(div().text_xs().text_color(muted).child(i18n::tr(
+                        language,
+                        "点击某一圈可把图表缩放到该圈，并在分析页查看",
+                        "Click a lap to zoom the charts and open Analysis",
+                    )))
                     .children(rows),
             )
             .into_any_element()
     }
 
-    fn zones_tab(&self, cx: &App) -> AnyElement {
+    fn zones_tab(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(session) = self.current() else {
             return div().into_any_element();
         };
         let muted = cx.theme().muted_foreground;
         let language = self.language;
         let athlete = &session.athlete;
+        let segment = self.current_segment();
+        let (intervals, power_zones, heart_rate_zones, power_curve) = match segment {
+            Some(segment) => (
+                segment.intervals.as_slice(),
+                segment.power_zones.as_ref(),
+                segment.heart_rate_zones.as_ref(),
+                segment.power_curve.as_slice(),
+            ),
+            None => (
+                session.intervals.as_slice(),
+                session.power_zones.as_ref(),
+                session.heart_rate_zones.as_ref(),
+                session.power_curve.as_slice(),
+            ),
+        };
+        let has_power = segment
+            .map(|segment| {
+                session.activity.records[segment.record_start..segment.record_end]
+                    .iter()
+                    .any(|record| record.power.is_some())
+            })
+            .unwrap_or_else(|| session.activity.has_power());
+        let has_heart_rate = segment
+            .map(|segment| {
+                session.activity.records[segment.record_start..segment.record_end]
+                    .iter()
+                    .any(|record| record.heart_rate.is_some())
+            })
+            .unwrap_or_else(|| session.activity.has_heart_rate());
         let source_note = |source: ValueSource, estimated: &str| match source {
             ValueSource::FromFile => i18n::tr(language, "来自文件", "From file").to_string(),
             ValueSource::Estimated => estimated.to_string(),
@@ -1445,69 +2472,177 @@ impl AppView {
         let ftp_text = athlete
             .ftp
             .map(|v| {
-                format!(
-                    "{v:.0} W（{}）",
-                    source_note(athlete.ftp_source, i18n::tr(language, "按最佳 20 分钟功率的 95% 估算", "Estimated from 95% of best 20-minute power"))
-                )
+                let note = source_note(
+                    athlete.ftp_source,
+                    i18n::tr(
+                        language,
+                        "按最佳 20 分钟功率的 95% 估算",
+                        "Estimated from 95% of best 20-minute power",
+                    ),
+                );
+                if language == Language::Chinese {
+                    format!("{v:.0} W（{note}）")
+                } else {
+                    format!("{v:.0} W ({note})")
+                }
             })
             .unwrap_or_else(|| i18n::tr(language, "无功率数据", "No power data").to_string());
         let max_hr_text = athlete
             .max_hr
             .map(|v| {
-                format!(
-                    "{v:.0} bpm（{}）",
-                    source_note(athlete.max_hr_source, i18n::tr(language, "取本次活动的最高心率", "Observed maximum heart rate"))
-                )
+                let note = source_note(
+                    athlete.max_hr_source,
+                    i18n::tr(
+                        language,
+                        "取本次活动的最高心率",
+                        "Observed maximum heart rate",
+                    ),
+                );
+                if language == Language::Chinese {
+                    format!("{v:.0} bpm（{note}）")
+                } else {
+                    format!("{v:.0} bpm ({note})")
+                }
             })
             .unwrap_or_else(|| i18n::tr(language, "无心率数据", "No heart-rate data").to_string());
 
-        let mut children = vec![
-            v_flex()
-                .gap_1()
-                .child(div().text_sm().font_semibold().child(i18n::tr(language, "阈值", "Thresholds")))
-                .child(div().text_xs().text_color(muted).child(format!("{}: {ftp_text}", i18n::tr(language, "功能阈值功率 FTP", "FTP"))))
-                .child(div().text_xs().text_color(muted).child(format!("{}: {max_hr_text}", i18n::tr(language, "最大心率", "Max heart rate"))))
-                .into_any_element(),
-        ];
-        if let Some(data) = &session.power_zones {
+        let mut children = vec![v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .child(i18n::tr(language, "阈值", "Thresholds")),
+            )
+            .child(div().text_xs().text_color(muted).child(format!(
+                "{}: {ftp_text}",
+                i18n::tr(language, "功能阈值功率 FTP", "FTP")
+            )))
+            .child(div().text_xs().text_color(muted).child(format!(
+                "{}: {max_hr_text}",
+                i18n::tr(language, "最大心率", "Max heart rate")
+            )))
+            .into_any_element()];
+
+        if !intervals.is_empty() {
+            children.push(
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().tab_bar)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_baseline()
+                            .justify_between()
+                            .gap_3()
+                            .child(div().text_sm().font_semibold().child(i18n::tr(
+                                language,
+                                "检测区间",
+                                "Detected intervals",
+                            )))
+                            .child(div().text_xs().text_color(muted).child(i18n::tr(
+                                language,
+                                "阈值以上持续 ≥ 3 分钟 · 20 秒跌出容差 · 点击定位",
+                                "≥ 3 min above threshold · 20 s dip tolerance · Click to locate",
+                            ))),
+                    )
+                    .children(self.interval_rows(intervals, cx))
+                    .into_any_element(),
+            );
+        } else if has_power || has_heart_rate {
+            let detail = if has_power {
+                i18n::tr(
+                    language,
+                    "未检测到持续 3 分钟以上、高于 115% FTP 的功率区间",
+                    "No power interval stayed above 115% FTP for at least 3 minutes",
+                )
+            } else {
+                i18n::tr(
+                    language,
+                    "未检测到持续 3 分钟以上、高于 88% 最大心率的心率区间",
+                    "No heart-rate interval stayed above 88% max HR for at least 3 minutes",
+                )
+            };
+            children.push(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().tab_bar)
+                    .text_xs()
+                    .text_color(muted)
+                    .child(detail)
+                    .into_any_element(),
+            );
+        }
+
+        if let Some(data) = power_zones {
             children.push(
                 v_flex()
                     .gap_1()
-                    .child(div().text_sm().font_semibold().child(i18n::tr(language, "功率区间", "Power zones")))
+                    .child(div().text_sm().font_semibold().child(i18n::tr(
+                        language,
+                        "功率区间",
+                        "Power zones",
+                    )))
                     .children(self.zone_rows(data, "W", true, cx))
                     .into_any_element(),
             );
         }
-        if let Some(data) = &session.heart_rate_zones {
+        if let Some(data) = heart_rate_zones {
             children.push(
                 v_flex()
                     .gap_1()
-                    .child(div().text_sm().font_semibold().child(i18n::tr(language, "心率区间", "Heart-rate zones")))
+                    .child(div().text_sm().font_semibold().child(i18n::tr(
+                        language,
+                        "心率区间",
+                        "Heart-rate zones",
+                    )))
                     .children(self.zone_rows(data, "bpm", false, cx))
                     .into_any_element(),
             );
         }
-        if !session.power_curve.is_empty() {
-            let peak = session
-                .power_curve
+        if !power_curve.is_empty() {
+            let peak = power_curve
                 .iter()
                 .map(|effort| effort.value)
                 .fold(0.0, f64::max);
-            let mut rows = vec![
-                h_flex()
-                    .gap_3()
-                    .py_1()
-                    .text_color(muted)
-                    .child(Self::cell(i18n::tr(language, "时长", "Duration").to_string(), 96.0, false, cx))
-                    .child(Self::cell(i18n::tr(language, "平均功率", "Avg power").to_string(), 96.0, false, cx))
-                    .child(div().flex_1().text_xs().child(""))
-                    .into_any_element(),
-            ];
-            for effort in &session.power_curve {
+            let mut rows = vec![h_flex()
+                .gap_3()
+                .py_1()
+                .text_color(muted)
+                .child(Self::cell(
+                    i18n::tr(language, "时长", "Duration").to_string(),
+                    96.0,
+                    false,
+                    cx,
+                ))
+                .child(Self::cell(
+                    i18n::tr(language, "平均功率", "Avg power").to_string(),
+                    96.0,
+                    false,
+                    cx,
+                ))
+                .child(div().flex_1().text_xs().child(""))
+                .into_any_element()];
+            for effort in power_curve {
                 let label = if effort.seconds < 60 {
-                    if language == Language::Chinese { format!("{} 秒", effort.seconds) } else { format!("{} sec", effort.seconds) }
+                    if language == Language::Chinese {
+                        format!("{} 秒", effort.seconds)
+                    } else {
+                        format!("{} sec", effort.seconds)
+                    }
                 } else if effort.seconds % 60 == 0 {
-                    if language == Language::Chinese { format!("{} 分钟", effort.seconds / 60) } else { format!("{} min", effort.seconds / 60) }
+                    if language == Language::Chinese {
+                        format!("{} 分钟", effort.seconds / 60)
+                    } else {
+                        format!("{} min", effort.seconds / 60)
+                    }
                 } else {
                     format::duration(effort.seconds as f64)
                 };
@@ -1540,7 +2675,11 @@ impl AppView {
             children.push(
                 v_flex()
                     .gap_1()
-                    .child(div().text_sm().font_semibold().child(i18n::tr(language, "最佳功率（平均最大功率）", "Best power (best average)")))
+                    .child(div().text_sm().font_semibold().child(i18n::tr(
+                        language,
+                        "最佳功率（平均最大功率）",
+                        "Best power (best average)",
+                    )))
                     .children(rows)
                     .into_any_element(),
             );
@@ -1555,12 +2694,16 @@ impl AppView {
             .child(v_flex().gap_4().children(children))
             .into_any_element()
     }
-
     fn data_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(index) = self.selected else {
             return div().into_any_element();
         };
-        if self.raw_table.as_ref().map(|(i, language, _)| (*i, *language)) != Some((index, self.language)) {
+        if self
+            .raw_table
+            .as_ref()
+            .map(|(i, language, _)| (*i, *language))
+            != Some((index, self.language))
+        {
             let delegate = RawDelegate::new(&self.sessions[index].activity, self.language);
             let state = cx.new(|cx| {
                 TableState::new(delegate, window, cx)
@@ -1572,32 +2715,470 @@ impl AppView {
         let Some((_, _, state)) = self.raw_table.as_ref() else {
             return div().into_any_element();
         };
-        let activity = &self.sessions[index].activity;
-        let summary = if self.language == Language::Chinese {
+
+        let session = &self.sessions[index];
+        let activity = &session.activity;
+        let registry = &session.channels;
+        let health = &registry.health;
+        let muted = cx.theme().muted_foreground;
+        let language = self.language;
+        let segment = self.current_segment();
+        let scope_origin = self.scope_origin();
+
+        let declared_sessions = activity.sessions.len();
+        let session_count = declared_sessions.max(1);
+        let session_detail = if declared_sessions > 0 {
+            if language == Language::Chinese {
+                format!("文件中声明 {declared_sessions} 个 session")
+            } else {
+                format!("{declared_sessions} declared session message(s)")
+            }
+        } else {
+            i18n::tr(
+                language,
+                "未声明 session 消息，按 1 段显示",
+                "No session message; treated as one segment",
+            )
+            .to_string()
+        };
+        let sampling_value = health
+            .median_interval
+            .map(|seconds| format!("{seconds:.1}"))
+            .unwrap_or_else(|| "--".to_string());
+        let sampling_detail = health
+            .longest_gap
+            .map(|seconds| {
+                if language == Language::Chinese {
+                    format!(
+                        "最长间隔 {seconds:.1} s · 不规则 {0}",
+                        health.irregular_gaps
+                    )
+                } else {
+                    format!(
+                        "Longest gap {seconds:.1} s · {} irregular",
+                        health.irregular_gaps
+                    )
+                }
+            })
+            .unwrap_or_else(|| {
+                i18n::tr(
+                    language,
+                    "样本不足，无法估计采样间隔",
+                    "Not enough samples for cadence",
+                )
+                .to_string()
+            });
+        let cards = vec![
+            Self::data_stat_card(
+                i18n::tr(language, "数据质量", "Data quality"),
+                health.quality_score.to_string(),
+                "%",
+                if language == Language::Chinese {
+                    format!(
+                        "{} 个原生 · {} 个开发者通道",
+                        health.native_channels, health.developer_channels
+                    )
+                } else {
+                    format!(
+                        "{} native · {} developer channels",
+                        health.native_channels, health.developer_channels
+                    )
+                },
+                cx,
+            ),
+            Self::data_stat_card(
+                i18n::tr(language, "Record 样本", "Record samples"),
+                health.total_records.to_string(),
+                i18n::tr(language, "条", "records"),
+                if activity.records.is_empty() {
+                    i18n::tr(language, "未发现 record 消息", "No record messages").to_string()
+                } else {
+                    i18n::tr(language, "按真实时间戳排序", "Sorted by real timestamps").to_string()
+                },
+                cx,
+            ),
+            Self::data_stat_card(
+                i18n::tr(language, "平均覆盖率", "Average coverage"),
+                format::percent(health.average_coverage),
+                "",
+                if language == Language::Chinese {
+                    format!(
+                        "{}/{} 个通道有数据",
+                        health.present_channels,
+                        registry.channels.len()
+                    )
+                } else {
+                    format!(
+                        "{}/{} channels with data",
+                        health.present_channels,
+                        registry.channels.len()
+                    )
+                },
+                cx,
+            ),
+            Self::data_stat_card(
+                i18n::tr(language, "采样间隔", "Sample interval"),
+                sampling_value,
+                "s",
+                sampling_detail,
+                cx,
+            ),
+            Self::data_stat_card(
+                i18n::tr(language, "GPS 覆盖", "GPS coverage"),
+                format::percent(health.gps_coverage),
+                "",
+                if health.gps_samples > 0 {
+                    if language == Language::Chinese {
+                        format!("{} 个定位点", health.gps_samples)
+                    } else {
+                        format!("{} position fixes", health.gps_samples)
+                    }
+                } else {
+                    i18n::tr(language, "室内或未记录位置", "Indoor / no position").to_string()
+                },
+                cx,
+            ),
+            Self::data_stat_card(
+                i18n::tr(language, "Session", "Sessions"),
+                session_count.to_string(),
+                i18n::tr(language, "段", "segments"),
+                session_detail,
+                cx,
+            ),
+        ];
+
+        let issue_pills: Vec<AnyElement> = health
+            .issues
+            .iter()
+            .map(|issue| {
+                let color = match issue.severity {
+                    HealthSeverity::Error => theme::hex(theme::HEART_RATE),
+                    HealthSeverity::Warning => theme::hex(theme::TEMPERATURE),
+                    HealthSeverity::Info => theme::hex(theme::SPEED),
+                };
+                let detail = health_issue_detail(language, issue, health);
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .bg(color.opacity(0.12))
+                    .text_xs()
+                    .text_color(color)
+                    .child(i18n::health_issue_label(language, issue.code))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(format!("· {}", detail)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let hrv_card = registry.hrv.as_ref().map(|hrv| {
+            let parts = [
+                if language == Language::Chinese {
+                    format!("{} 个 RR 样本", hrv.rr_count)
+                } else {
+                    format!("{} RR samples", hrv.rr_count)
+                },
+                hrv.mean_rr_ms
+                    .map(|v| format!("mean {:.0} ms", v))
+                    .unwrap_or_else(|| "mean --".to_string()),
+                hrv.rmssd_ms
+                    .map(|v| format!("RMSSD {:.0} ms", v))
+                    .unwrap_or_else(|| "RMSSD --".to_string()),
+                hrv.sdnn_ms
+                    .map(|v| format!("SDNN {:.0} ms", v))
+                    .unwrap_or_else(|| "SDNN --".to_string()),
+                hrv.avg_hr_bpm
+                    .map(|v| format!("{:.0} bpm", v))
+                    .unwrap_or_else(|| "-- bpm".to_string()),
+            ];
+            v_flex()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(theme::hex(theme::HEART_RATE).opacity(0.35))
+                .bg(theme::hex(theme::HEART_RATE).opacity(0.08))
+                .child(
+                    h_flex()
+                        .items_baseline()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(theme::hex(theme::HEART_RATE))
+                                .child("HRV"),
+                        )
+                        .child(div().text_xs().text_color(muted).child(i18n::tr(
+                            language,
+                            "独立时间对象，不与逐秒记录混轴",
+                            "Separate timeline object, never mixed with scalar records",
+                        ))),
+                )
+                .child(div().text_xs().child(parts.join(" · ")))
+                .into_any_element()
+        });
+
+        let sessions_card = (session.segments.len() > 1).then(|| {
+            v_flex()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(theme::hex(theme::ALTITUDE).opacity(0.30))
+                .bg(theme::hex(theme::ALTITUDE).opacity(0.07))
+                .child(
+                    h_flex()
+                        .items_baseline()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(theme::hex(theme::ALTITUDE))
+                                .child(i18n::tr(language, "FIT Sessions", "FIT Sessions")),
+                        )
+                        .child(div().text_xs().text_color(muted).child(i18n::tr(
+                            language,
+                            "每段使用独立记录范围与统计，不合成单次活动",
+                            "Each segment keeps its own record range and statistics",
+                        ))),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .children(session.segments.iter().map(|segment| {
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(cx.theme().background.opacity(0.55))
+                                .text_xs()
+                                .child(format!(
+                                    "S{} · {} · {} · {} km",
+                                    segment.index + 1,
+                                    i18n::sport_label(language, segment.sport),
+                                    format::duration(segment.summary.moving_time),
+                                    format::distance_km(segment.summary.distance)
+                                ))
+                                .into_any_element()
+                        })),
+                )
+                .into_any_element()
+        });
+
+        let mut events: Vec<_> = activity
+            .events
+            .iter()
+            .filter(|event| {
+                event.t.is_some_and(|t| {
+                    segment
+                        .map(|segment| t >= segment.start_t && t <= segment.end_t)
+                        .unwrap_or(true)
+                })
+            })
+            .filter_map(|event| event.t.map(|t| (t, event)))
+            .collect();
+        events.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let events_panel = (!events.is_empty()).then(|| {
+            v_flex()
+                .w_full()
+                .gap_2()
+                .p_3()
+                .rounded_md()
+                .border_1()
+                .border_color(theme::hex(theme::SPEED).opacity(0.28))
+                .bg(cx.theme().tab_bar)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_baseline()
+                        .justify_between()
+                        .child(div().text_sm().font_semibold().child(i18n::tr(
+                            language,
+                            "事件时间线",
+                            "Event timeline",
+                        )))
+                        .child(div().text_xs().text_color(muted).child(
+                            if language == Language::Chinese {
+                                format!("{} 个事件 · 图表中显示为青色标记", events.len())
+                            } else {
+                                format!("{} events · shown as teal markers on charts", events.len())
+                            },
+                        )),
+                )
+                .child(
+                    div()
+                        .id("fit-event-scroll")
+                        .w_full()
+                        .max_h(px(92.))
+                        .overflow_y_scroll()
+                        .child(v_flex().gap_1().children(events.iter().map(|(t, event)| {
+                            h_flex()
+                                .w_full()
+                                .gap_3()
+                                .px_2()
+                                .py_1()
+                                .rounded_sm()
+                                .bg(cx.theme().background.opacity(0.38))
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .w(px(70.))
+                                        .font_semibold()
+                                        .child(format::duration((*t - scope_origin).max(0.0))),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(100.))
+                                        .text_color(theme::hex(theme::SPEED))
+                                        .child(event.category.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(muted)
+                                        .child(event.kind.clone()),
+                                )
+                                .when_some(event.event_group, |this, group| {
+                                    this.child(div().text_color(muted).child(format!("#{group}")))
+                                })
+                                .into_any_element()
+                        }))),
+                )
+                .into_any_element()
+        });
+
+        let channel_rows: Vec<AnyElement> = registry
+            .channels
+            .iter()
+            .map(|channel| self.channel_row(channel, cx))
+            .collect();
+        let active_channels = registry
+            .channels
+            .iter()
+            .filter(|channel| channel.has_data())
+            .count();
+
+        let summary = if language == Language::Chinese {
             format!(
                 "共 {} 条消息、{} 个字段，文件大小 {}",
                 activity.raw_messages.len(),
-                activity.raw_messages.iter().map(|m| m.fields.len()).sum::<usize>(),
-                format::distance(activity.file_size as f64).replace(" km", " KB")
+                activity
+                    .raw_messages
+                    .iter()
+                    .map(|message| message.fields.len())
+                    .sum::<usize>(),
+                format!("{:.1} KB", activity.file_size as f64 / 1024.0)
             )
         } else {
             format!(
                 "{} messages · {} fields · {}",
                 activity.raw_messages.len(),
-                activity.raw_messages.iter().map(|m| m.fields.len()).sum::<usize>(),
-                format::distance(activity.file_size as f64).replace(" km", " KB")
+                activity
+                    .raw_messages
+                    .iter()
+                    .map(|message| message.fields.len())
+                    .sum::<usize>(),
+                format!("{:.1} KB", activity.file_size as f64 / 1024.0)
             )
         };
+
         v_flex()
             .flex_1()
             .min_h_0()
             .p_4()
-            .gap_2()
+            .gap_3()
+            .child(h_flex().w_full().gap_2().items_stretch().children(cards))
+            .when(!issue_pills.is_empty(), |this| {
+                this.child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .gap_2()
+                        .children(issue_pills),
+                )
+            })
             .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(summary),
+                v_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().tab_bar)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_baseline()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div().text_sm().font_semibold().child(i18n::tr(
+                                    language,
+                                    "通道注册表",
+                                    "Channel registry",
+                                )),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(if language == Language::Chinese {
+                                        format!(
+                                            "{active_channels} 个有数据 · 缺失字段保留为空，不补 0"
+                                        )
+                                    } else {
+                                        format!(
+                                            "{active_channels} with data · missing fields stay empty, never zero-filled"
+                                        )
+                                    }),
+                            ),
+                    )
+                    .when(hrv_card.is_some(), |this| {
+                        this.child(hrv_card.unwrap_or_else(|| div().into_any_element()))
+                    })
+                    .when(sessions_card.is_some(), |this| {
+                        this.child(sessions_card.unwrap_or_else(|| div().into_any_element()))
+                    })
+                    .child(
+                        div()
+                            .id("channel-registry-scroll")
+                            .w_full()
+                            .max_h(px(218.))
+                            .overflow_y_scroll()
+                            .child(v_flex().gap_1().children(channel_rows)),
+                    ),
+            )
+            .when(events_panel.is_some(), |this| {
+                this.child(events_panel.unwrap_or_else(|| div().into_any_element()))
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_baseline()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .child(i18n::tr(language, "原始 FIT 消息", "Raw FIT messages")),
+                    )
+                    .child(div().text_xs().text_color(muted).child(summary)),
             )
             .child(
                 div()
@@ -1607,90 +3188,84 @@ impl AppView {
             )
             .into_any_element()
     }
-
     // ----- layout ---------------------------------------------------------
 
     fn import_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let language = self.language;
-        let current_card = self.current().map(|session| {
-            let sport = session
-                .activity
-                .sport
-                .label()
-                .chars() // used only for the compact sport badge
-                .next()
-                .unwrap_or('·')
-                .to_string();
-            v_flex()
-                .w_full()
-                .gap_2()
-                .p_3()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().background.opacity(0.45))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .w(px(28.))
-                                .h(px(28.))
-                                .rounded_sm()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .bg(theme::hex(theme::ACCENT))
-                                .text_xs()
-                                .font_semibold()
-                                .text_color(gpui_kit::white())
-                                .child(sport),
-                        )
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_semibold()
-                                        .truncate()
-                                        .child(session.title()),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .truncate()
-                                        .child(localized_subtitle(language, session, self.tz_offset)),
-                                ),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .gap_4()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(format!("{} km", format::distance_km(session.summary.distance))),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(format::duration(session.summary.moving_time)),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(i18n::sport_label(language, session.activity.sport)),
-                        ),
-                )
-                .into_any_element()
-        });
+        let current_card =
+            self.current().map(|session| {
+                let sport = session
+                    .activity
+                    .sport
+                    .label()
+                    .chars() // used only for the compact sport badge
+                    .next()
+                    .unwrap_or('·')
+                    .to_string();
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background.opacity(0.45))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(px(28.))
+                                    .h(px(28.))
+                                    .rounded_sm()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(theme::hex(theme::ACCENT))
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(gpui_kit::white())
+                                    .child(sport),
+                            )
+                            .child(
+                                v_flex()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .truncate()
+                                            .child(session.title()),
+                                    )
+                                    .child(div().text_xs().text_color(muted).truncate().child(
+                                        localized_subtitle(language, session, self.tz_offset),
+                                    )),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_4()
+                            .child(div().text_xs().text_color(muted).child(format!(
+                                "{} km",
+                                format::distance_km(session.summary.distance)
+                            )))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(format::duration(session.summary.moving_time)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(i18n::sport_label(language, session.activity.sport)),
+                            ),
+                    )
+                    .into_any_element()
+            });
 
         let mut rows = Vec::new();
         for (index, session) in self.sessions.iter().enumerate() {
@@ -1761,18 +3336,14 @@ impl AppView {
                                             .truncate()
                                             .child(session.title()),
                                     )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .truncate()
-                                            .child(format!(
-                                                "{} · {} · {} km",
-                                                i18n::sport_label(language, session.activity.sport),
-                                                format::duration(session.summary.moving_time),
-                                                format::distance_km(session.summary.distance)
-                                            )),
-                                    ),
+                                    .child(div().text_xs().text_color(muted).truncate().child(
+                                        format!(
+                                            "{} · {} · {} km",
+                                            i18n::sport_label(language, session.activity.sport),
+                                            format::duration(session.summary.moving_time),
+                                            format::distance_km(session.summary.distance)
+                                        ),
+                                    )),
                             ),
                     )
                     .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
@@ -1792,7 +3363,11 @@ impl AppView {
                 .p_4()
                 .text_xs()
                 .text_color(muted)
-                .child(i18n::tr(language, "拖入 FIT 文件，或点击右上角 +", "Drop a FIT file here or click +"))
+                .child(i18n::tr(
+                    language,
+                    "拖入 FIT 文件，或点击右上角 +",
+                    "Drop a FIT file here or click +",
+                ))
                 .into_any_element()
         } else {
             div()
@@ -1822,22 +3397,32 @@ impl AppView {
                     .px_3()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(div().text_xs().font_semibold().child(i18n::tr(language, "项目", "Project")))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .child(i18n::tr(language, "项目", "Project")),
+                    )
                     .child(
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(if language == Language::Chinese { format!("{} 个文件", self.sessions.len()) } else { format!("{} files", self.sessions.len()) }),
-                            )
+                            .child(div().text_xs().text_color(muted).child(
+                                if language == Language::Chinese {
+                                    format!("{} 个文件", self.sessions.len())
+                                } else {
+                                    format!("{} files", self.sessions.len())
+                                },
+                            ))
                             .child(
                                 div()
                                     .id("import-fit-plus")
                                     .role(Role::Button)
-                                    .aria_label(i18n::tr(language, "选择 FIT 文件", "Choose FIT file"))
+                                    .aria_label(i18n::tr(
+                                        language,
+                                        "选择 FIT 文件",
+                                        "Choose FIT file",
+                                    ))
                                     .w(px(24.))
                                     .h(px(22.))
                                     .rounded_sm()
@@ -1849,9 +3434,11 @@ impl AppView {
                                     .font_semibold()
                                     .cursor_pointer()
                                     .child("+")
-                                    .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                        this.open_dialog(cx)
-                                    })),
+                                    .on_click(cx.listener(
+                                        |this, _event: &ClickEvent, _window, cx| {
+                                            this.open_dialog(cx)
+                                        },
+                                    )),
                             ),
                     ),
             )
@@ -1865,16 +3452,18 @@ impl AppView {
                     .px_3()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(div().text_xs().font_semibold().child(i18n::tr(language, "文件列表", "Files")))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(i18n::tr(language, "拖拽导入", "Drag to import")),
-                    ),
+                    .child(div().text_xs().font_semibold().child(i18n::tr(
+                        language,
+                        "文件列表",
+                        "Files",
+                    )))
+                    .child(div().text_xs().text_color(muted).child(i18n::tr(
+                        language,
+                        "拖拽导入",
+                        "Drag to import",
+                    ))),
             )
             .child(list)
-
             .into_any_element()
     }
     fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1917,10 +3506,116 @@ impl AppView {
             }))
             .into_any_element()
     }
+    fn scope_selector(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(session) = self.current() else {
+            return div().into_any_element();
+        };
+        let muted = cx.theme().muted_foreground;
+        let language = self.language;
+        let all_selected = self.scope.is_none();
+        let mut children = vec![div()
+            .id("scope-all")
+            .role(Role::Button)
+            .px_2()
+            .py_1()
+            .rounded_sm()
+            .cursor_pointer()
+            .text_xs()
+            .font_semibold()
+            .bg(if all_selected {
+                theme::hex(theme::ACCENT).opacity(0.16)
+            } else {
+                transparent_black()
+            })
+            .text_color(if all_selected {
+                theme::hex(theme::ACCENT)
+            } else {
+                muted
+            })
+            .child(i18n::tr(language, "全部", "All"))
+            .on_click(
+                cx.listener(|this, _event: &ClickEvent, _window, cx| this.select_scope(None, cx)),
+            )
+            .into_any_element()];
+        for segment in &session.segments {
+            let index = segment.index;
+            let selected = self.scope == Some(index);
+            let mut label = format!(
+                "S{} · {}",
+                index + 1,
+                i18n::sport_label(language, segment.sport)
+            );
+            if let Some(sub_sport) = &segment.sub_sport {
+                if !sub_sport.eq_ignore_ascii_case(segment.sport.label()) {
+                    label.push_str(&format!(" {sub_sport}"));
+                }
+            }
+            children.push(
+                div()
+                    .id(("scope-session", index))
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_semibold()
+                    .bg(if selected {
+                        theme::hex(theme::ALTITUDE).opacity(0.18)
+                    } else {
+                        transparent_black()
+                    })
+                    .text_color(if selected {
+                        theme::hex(theme::ALTITUDE)
+                    } else {
+                        muted
+                    })
+                    .child(label)
+                    .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        this.select_scope(Some(index), cx)
+                    }))
+                    .into_any_element(),
+            );
+        }
+        h_flex()
+            .id("scope-selector")
+            .items_center()
+            .gap_1()
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background.opacity(0.55))
+            .child(
+                div()
+                    .px_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(i18n::tr(language, "范围", "Scope")),
+            )
+            .child(
+                h_flex()
+                    .max_w(px(360.))
+                    .overflow_x_scrollbar()
+                    .gap_1()
+                    .children(children),
+            )
+            .into_any_element()
+    }
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let zoomed = self
+        let chart_zoomed = self.current().is_some_and(|session| {
+            let (start, end) = self
+                .current_segment()
+                .map(|segment| (segment.start_t, segment.end_t.max(segment.start_t + 1.0)))
+                .unwrap_or((0.0, session.duration.max(1.0)));
+            (self.range.0 - start).abs() > 0.5 || (self.range.1 - end).abs() > 0.5
+        });
+        let zoomed = chart_zoomed || self.map.manual;
+        let has_multiple_segments = self
             .current()
-            .is_some_and(|session| self.range.0 > 0.0 || self.range.1 < session.duration - 0.5);
+            .is_some_and(|session| session.segments.len() > 1);
         h_flex()
             .w_full()
             .flex_shrink_0()
@@ -1931,7 +3626,17 @@ impl AppView {
             .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(self.tab_bar(cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_3()
+                    .child(self.tab_bar(cx))
+                    .when(has_multiple_segments, |this| {
+                        this.child(self.scope_selector(cx))
+                    }),
+            )
             .child(
                 h_flex()
                     .items_center()
@@ -1942,9 +3647,9 @@ impl AppView {
                                 .label(i18n::tr(self.language, "重置缩放", "Reset zoom"))
                                 .outline()
                                 .small()
-                                .on_click(cx.listener(
-                                    |this, _event: &ClickEvent, _window, cx| this.reset_zoom(cx),
-                                )),
+                                .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                    this.reset_zoom(cx)
+                                })),
                         )
                     })
                     .child(
@@ -1960,12 +3665,10 @@ impl AppView {
                             .font_semibold()
                             .cursor_pointer()
                             .child(self.language.switch_label())
-                            .on_click(cx.listener(
-                                |this, _event: &ClickEvent, _window, cx| {
-                                    this.language = this.language.toggle();
-                                    cx.notify();
-                                },
-                            )),
+                            .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                this.language = this.language.toggle();
+                                cx.notify();
+                            })),
                     ),
             )
             .into_any_element()
@@ -1973,9 +3676,23 @@ impl AppView {
     fn overview(&self, cx: &mut Context<Self>) -> AnyElement {
         let top_height = self.overview_top_height;
         v_flex()
+            .id("overview-root")
             .flex_1()
             .min_h_0()
             .p_3()
+            // Keep receiving moves and the release while the pointer is over
+            // either panel, not only while it remains inside the 10 px handle.
+            .on_mouse_move(cx.listener(
+                |this, event: &MouseMoveEvent, window, cx| {
+                    this.on_overview_split_move(event, window, cx)
+                },
+            ))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                    this.on_overview_split_up(event, cx)
+                }),
+            )
             .child(
                 h_flex()
                     .w_full()
@@ -2001,15 +3718,6 @@ impl AppView {
                             this.on_overview_split_down(event, cx)
                         }),
                     )
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                        this.on_overview_split_move(event, window, cx)
-                    }))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                            this.on_overview_split_up(event, cx)
-                        }),
-                    )
                     .child(
                         div()
                             .w_full()
@@ -2027,6 +3735,7 @@ impl AppView {
                         v_flex()
                             .gap_3()
                             .child(self.readout(cx))
+                            .child(self.insight_cards(cx))
                             .child(self.chart_section(
                                 &["speed", "heart_rate", "power", "altitude"],
                                 158.0,
@@ -2050,10 +3759,32 @@ impl AppView {
             .into_any_element()
     }
     fn analysis(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ids: Vec<&'static str> = match self.current() {
-            Some(session) => session.series.iter().map(|series| series.id).collect(),
-            None => Vec::new(),
-        };
+        let mut scalar_ids = Vec::new();
+        let mut hrv_ids = Vec::new();
+        let scope_bounds = self
+            .current_segment()
+            .map(|segment| (segment.start_t, segment.end_t));
+        if let Some(session) = self.current() {
+            for series in &session.series {
+                if let Some((start, end)) = scope_bounds {
+                    let samples = series
+                        .points
+                        .iter()
+                        .filter(|point| point.0 >= start && point.0 <= end)
+                        .count();
+                    if samples < 2 {
+                        continue;
+                    }
+                }
+                if series.source == ChannelSource::Hrv {
+                    hrv_ids.push(series.id.as_str());
+                } else {
+                    scalar_ids.push(series.id.as_str());
+                }
+            }
+        }
+        let has_scalar = !scalar_ids.is_empty();
+        let has_hrv = !hrv_ids.is_empty();
         div()
             .id("analysis-scroll")
             .flex_1()
@@ -2064,13 +3795,556 @@ impl AppView {
                 v_flex()
                     .gap_4()
                     .child(self.readout(cx))
-                    .child(self.chart_section(
-                        &ids,
-                        186.0,
-                        i18n::tr(self.language, "逐秒分析", "Second-by-second analysis"),
-                        i18n::tr(self.language, "所有数据通道 · 十字准星联动", "All channels · Synced crosshair"),
-                        cx,
-                    )),
+                    .when(has_scalar, |this| {
+                        this.child(self.chart_section(
+                            &scalar_ids,
+                            186.0,
+                            i18n::tr(self.language, "通道时间轴", "Channel timeline"),
+                            i18n::tr(
+                                self.language,
+                                "原生与开发者字段 · 缺失值保持断点 · 十字准星联动",
+                                "Native and developer fields · gaps stay missing · synced crosshair",
+                            ),
+                            cx,
+                        ))
+                    })
+                    .when(has_hrv, |this| {
+                        this.child(self.chart_section(
+                            &hrv_ids,
+                            158.0,
+                            i18n::tr(self.language, "HRV 独立轨道", "Separate HRV track"),
+                            i18n::tr(
+                                self.language,
+                                "RR 间期逐拍展开 · 独立于 record 标量通道 · 仅共享绝对时间位置",
+                                "RR intervals expanded beat-by-beat · separate from scalar record channels · shared clock only",
+                            ),
+                            cx,
+                        ))
+                    }),
+            )
+            .into_any_element()
+    }
+    fn compare_tab(&self, cx: &mut Context<Self>) -> AnyElement {
+        let language = self.language;
+        let muted = cx.theme().muted_foreground;
+        let Some(index_a) = self.selected else {
+            return div().into_any_element();
+        };
+        let Some(index_b) = self.comparison_index() else {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_8()
+                .child(
+                    v_flex()
+                        .max_w(px(520.))
+                        .items_center()
+                        .gap_3()
+                        .p_6()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().tab_bar)
+                        .child(div().text_lg().font_semibold().child(i18n::tr(
+                            language,
+                            "至少加载两个 FIT 文件才能对比",
+                            "Load at least two FIT files to compare",
+                        )))
+                        .child(div().text_sm().text_color(muted).child(i18n::tr(
+                            language,
+                            "左侧项目面板会保留已加载活动，导入第二个文件后即可叠加曲线和指标差。",
+                            "Your Project panel keeps loaded activities; import a second file to overlay curves and compare deltas.",
+                        )))
+                        .child(
+                            Button::new("compare-import")
+                                .label(i18n::tr(language, "选择 FIT 文件", "Choose FIT files"))
+                                .primary()
+                                .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                    this.open_dialog(cx)
+                                })),
+                        ),
+                )
+                .into_any_element();
+        };
+        let a = &self.sessions[index_a];
+        let b = &self.sessions[index_b];
+        let segment_a = self.current_segment();
+        let summary_a = segment_a
+            .map(|segment| &segment.summary)
+            .unwrap_or(&a.summary);
+        let records_a = segment_a
+            .map(|segment| {
+                a.activity
+                    .records
+                    .get(segment.record_start..segment.record_end)
+                    .unwrap_or(&[])
+            })
+            .unwrap_or(&a.activity.records);
+        let a_display = segment_a
+            .map(|segment| format!("{} · S{}", a.title(), segment.index + 1))
+            .unwrap_or_else(|| a.title());
+        let b_display = b.title();
+        let metrics = compare_metrics(summary_a, &b.summary);
+        let mut metric_rows = Vec::new();
+        let mut row = Vec::new();
+        for metric in &metrics {
+            let (a_value, a_unit) = compare_metric_value(metric.key, metric.a);
+            let (b_value, b_unit) = compare_metric_value(metric.key, metric.b);
+            let delta = metric
+                .delta
+                .map(|value| compare_metric_delta(metric.key, value))
+                .unwrap_or_else(|| "--".to_string());
+            let percent = metric
+                .percent
+                .map(|value| signed_percent(value))
+                .unwrap_or_else(|| "--".to_string());
+            row.push(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().tab_bar)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(i18n::compare_metric_label(language, metric.key)),
+                    )
+                    .child(
+                        h_flex()
+                            .items_baseline()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                h_flex()
+                                    .items_baseline()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .w(px(14.))
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(theme::hex(theme::ACCENT))
+                                            .child("A"),
+                                    )
+                                    .child(
+                                        div().text_lg().font_semibold().truncate().child(a_value),
+                                    )
+                                    .when(!a_unit.is_empty(), |this| {
+                                        this.child(div().text_xs().text_color(muted).child(a_unit))
+                                    }),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_baseline()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .w(px(14.))
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(theme::hex(theme::SPEED))
+                                            .child("B"),
+                                    )
+                                    .child(
+                                        div().text_lg().font_semibold().truncate().child(b_value),
+                                    )
+                                    .when(!b_unit.is_empty(), |this| {
+                                        this.child(div().text_xs().text_color(muted).child(b_unit))
+                                    }),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .bg(theme::hex(theme::ACCENT).opacity(0.12))
+                                    .text_xs()
+                                    .font_semibold()
+                                    .child(format!("A − B  {delta}")),
+                            )
+                            .child(div().text_xs().text_color(muted).child(percent)),
+                    )
+                    .into_any_element(),
+            );
+            if row.len() == 3 {
+                metric_rows.push(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_stretch()
+                        .children(row)
+                        .into_any_element(),
+                );
+                row = Vec::new();
+            }
+        }
+        if !row.is_empty() {
+            while row.len() < 3 {
+                row.push(div().flex_1().min_w_0().into_any_element());
+            }
+            metric_rows.push(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .items_stretch()
+                    .children(row)
+                    .into_any_element(),
+            );
+        }
+
+        let aligned = align_channel(
+            records_a,
+            &b.activity.records,
+            self.compare_channel,
+            self.compare_alignment,
+            240,
+        );
+        let divergence = largest_divergence(&aligned);
+        let channel_label = i18n::compare_channel_label(language, self.compare_channel);
+        let channel_unit = i18n::compare_channel_unit(language, self.compare_channel);
+        let alignment_label = i18n::compare_alignment_label(language, self.compare_alignment);
+        let spec = CompareChartSpec {
+            channel: self.compare_channel,
+            points: Arc::new(aligned.points.clone()),
+            cursor: self.compare_cursor,
+            color_a: theme::hex(theme::ACCENT),
+            color_b: theme::hex(theme::SPEED),
+            colors: ChartColors::dark(),
+            show_x_axis: true,
+            pace: false,
+            empty_label: i18n::tr(language, "无数据", "No data"),
+        };
+        let spec_for_paint = spec.clone();
+
+        let mut alignment_controls = Vec::new();
+        for alignment in [Alignment::ElapsedTime, Alignment::Distance] {
+            let selected = alignment == self.compare_alignment;
+            alignment_controls.push(
+                div()
+                    .id(("compare-alignment", alignment as usize))
+                    .role(Role::Button)
+                    .px_3()
+                    .py_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_semibold()
+                    .bg(if selected {
+                        theme::hex(theme::ACCENT).opacity(0.18)
+                    } else {
+                        cx.theme().muted
+                    })
+                    .text_color(if selected {
+                        theme::hex(theme::ACCENT)
+                    } else {
+                        muted
+                    })
+                    .child(i18n::compare_alignment_label(language, alignment))
+                    .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        this.compare_alignment = alignment;
+                        this.compare_cursor = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let mut channel_controls = Vec::new();
+        for (position, channel) in CompareChannel::ALL.iter().copied().enumerate() {
+            let selected = channel == self.compare_channel;
+            channel_controls.push(
+                div()
+                    .id(("compare-channel", position))
+                    .role(Role::Button)
+                    .px_3()
+                    .py_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_semibold()
+                    .bg(if selected {
+                        theme::hex(theme::SPEED).opacity(0.16)
+                    } else {
+                        cx.theme().muted
+                    })
+                    .text_color(if selected {
+                        theme::hex(theme::SPEED)
+                    } else {
+                        muted
+                    })
+                    .child(i18n::compare_channel_label(language, channel))
+                    .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        this.compare_channel = channel;
+                        this.compare_cursor = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+
+        let divergence_text = divergence
+            .map(|window| {
+                if language == Language::Chinese {
+                    format!(
+                        "最大分歧窗口 {:.0}%–{:.0}% · 归一化平均差 {:.0}%",
+                        window.start_progress * 100.0,
+                        window.end_progress * 100.0,
+                        window.mean_difference * 100.0
+                    )
+                } else {
+                    format!(
+                        "Largest divergence {:.0}%–{:.0}% · normalised mean gap {:.0}%",
+                        window.start_progress * 100.0,
+                        window.end_progress * 100.0,
+                        window.mean_difference * 100.0
+                    )
+                }
+            })
+            .unwrap_or_else(|| {
+                i18n::tr(
+                    language,
+                    "两个活动在该通道没有足够的重叠样本，曲线保持断点",
+                    "Not enough overlapping samples for this channel; gaps stay visible",
+                )
+                .to_string()
+            });
+        let divergence_mid =
+            divergence.map(|window| (window.start_progress + window.end_progress) * 0.5);
+        let cursor_text = self.compare_cursor.and_then(|cursor| {
+            let point = aligned.points.iter().min_by(|a, b| {
+                (a.progress - cursor)
+                    .abs()
+                    .partial_cmp(&(b.progress - cursor).abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })?;
+            let a_value = point
+                .a
+                .map(|value| chart::compare_value_label(self.compare_channel, value, false))
+                .unwrap_or_else(|| "--".to_string());
+            let b_value = point
+                .b
+                .map(|value| chart::compare_value_label(self.compare_channel, value, false))
+                .unwrap_or_else(|| "--".to_string());
+            Some(if language == Language::Chinese {
+                format!(
+                    "光标 {:.0}% · A {a_value} · B {b_value}",
+                    point.progress * 100.0
+                )
+            } else {
+                format!(
+                    "Cursor {:.0}% · A {a_value} · B {b_value}",
+                    point.progress * 100.0
+                )
+            })
+        });
+
+        div()
+            .id("compare-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_5()
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_4()
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_4()
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(div().text_lg().font_semibold().child(i18n::tr(language, "活动对比", "Activity compare")))
+                                            .child(div().text_xs().text_color(muted).child(i18n::tr(
+                                                language,
+                                                "按耗时或记录距离归一化；缺失值保留断点，不补 0",
+                                                "Normalised by elapsed time or recorded distance; gaps are never zero-filled",
+                                            ))),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .px_3()
+                                                    .py_2()
+                                                    .rounded_md()
+                                                    .border_1()
+                                                    .border_color(theme::hex(theme::ACCENT).opacity(0.35))
+                                                    .bg(theme::hex(theme::ACCENT).opacity(0.10))
+                                                    .child(
+                                                        h_flex().gap_2().items_center()
+                                                            .child(div().text_xs().font_semibold().text_color(theme::hex(theme::ACCENT)).child("A"))
+                                                            .child(div().max_w(px(220.)).text_xs().truncate().child(a_display.clone())),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("compare-b-switch")
+                                                    .role(Role::Button)
+                                                    .px_3()
+                                                    .py_2()
+                                                    .rounded_md()
+                                                    .border_1()
+                                                    .border_color(theme::hex(theme::SPEED).opacity(0.35))
+                                                    .bg(theme::hex(theme::SPEED).opacity(0.10))
+                                                    .cursor_pointer()
+                                                    .child(
+                                                        h_flex().gap_2().items_center()
+                                                            .child(div().text_xs().font_semibold().text_color(theme::hex(theme::SPEED)).child("B"))
+                                                            .child(div().max_w(px(220.)).text_xs().truncate().child(b_display.clone()))
+                                                            .child(div().text_xs().text_color(muted).child("↻")),
+                                                    )
+                                                    .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                                        this.cycle_comparison(cx)
+                                                    })),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(div().text_xs().text_color(muted).child(i18n::tr(language, "对齐", "Align")))
+                                    .children(alignment_controls),
+                            ),
+                    )
+                    .child(v_flex().w_full().gap_2().children(metric_rows))
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_2()
+                            .p_3()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().tab_bar)
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(div().text_sm().font_semibold().child(format!(
+                                                "{} · {} · {channel_unit}",
+                                                channel_label, alignment_label
+                                            )))
+                                            .child(
+                                                h_flex()
+                                                    .items_center()
+                                                    .gap_3()
+                                                    .child(
+                                                        h_flex().gap_1().items_center()
+                                                            .child(div().w(px(14.)).h(px(3.)).rounded_full().bg(theme::hex(theme::ACCENT)))
+                                                            .child(div().text_xs().text_color(muted).child("A")),
+                                                    )
+                                                    .child(
+                                                        h_flex().gap_1().items_center()
+                                                            .child(div().w(px(14.)).h(px(3.)).rounded_full().bg(theme::hex(theme::SPEED)))
+                                                            .child(div().text_xs().text_color(muted).child("B")),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(h_flex().gap_1().children(channel_controls)),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(260.))
+                                    .on_mouse_move(cx.listener(
+                                        |this, event: &MouseMoveEvent, _window, cx| {
+                                            let Some(bounds) = this
+                                                .compare_plot_bounds
+                                                .lock()
+                                                .ok()
+                                                .and_then(|slot| slot.clone())
+                                            else {
+                                                return;
+                                            };
+                                            let plot = chart::plot_bounds(bounds, true);
+                                            let left = f32::from(plot.origin.x);
+                                            let width = f32::from(plot.size.width);
+                                            if width <= 1.0 {
+                                                return;
+                                            }
+                                            let progress = ((f32::from(event.position.x) - left)
+                                                / width)
+                                                .clamp(0.0, 1.0)
+                                                as f64;
+                                            this.compare_cursor = Some(progress);
+                                            cx.notify();
+                                        },
+                                    ))
+                                    .child(
+                                        canvas(
+                                            {
+                                                let bounds_slot = self.compare_plot_bounds.clone();
+                                                move |bounds, _window, _cx| {
+                                                    if let Ok(mut slot) = bounds_slot.lock() {
+                                                        *slot = Some(chart::plot_bounds(bounds, true));
+                                                    }
+                                                    bounds
+                                                }
+                                            },
+                                            move |bounds, _state, window, cx| {
+                                                chart::paint_compare_chart(&spec_for_paint, bounds, window, cx)
+                                            },
+                                        )
+                                        .size_full(),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("compare-divergence")
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .when(divergence_mid.is_some(), |this| {
+                                        this.cursor_pointer().on_click(cx.listener(
+                                            move |this, _event: &ClickEvent, _window, cx| {
+                                                if let Some(cursor) = divergence_mid {
+                                                    this.compare_cursor = Some(cursor);
+                                                    cx.notify();
+                                                }
+                                            },
+                                        ))
+                                    })
+                                    .child(divergence_text),
+                            )
+                            .when(cursor_text.is_some(), |this| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(theme::hex(theme::SPEED))
+                                        .child(cursor_text.unwrap_or_default()),
+                                )
+                            }),
+                    ),
             )
             .into_any_element()
     }
@@ -2089,31 +4363,57 @@ impl AppView {
                     .child(
                         v_flex()
                             .gap_1()
-                            .child(div().text_sm().font_semibold().child(i18n::tr(self.language, "路线回放", "Route playback")))
+                            .child(div().text_sm().font_semibold().child(i18n::tr(
+                                self.language,
+                                "路线回放",
+                                "Route playback",
+                            )))
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child({
-                                        let count = self.current().map(|s| s.track.len()).unwrap_or(0);
+                                        let count = self
+                                            .current_segment()
+                                            .map(|segment| segment.track.len())
+                                            .or_else(|| {
+                                                self.current().map(|session| session.track.len())
+                                            })
+                                            .unwrap_or(0);
                                         let tile_state = if !self.map.pending.is_empty() {
-                                            i18n::tr(self.language, "地图加载中", "Loading map").to_string()
+                                            i18n::tr(self.language, "地图加载中", "Loading map")
+                                                .to_string()
                                         } else if !self.map.failed.is_empty() {
-                                            i18n::tr(self.language, "部分瓦片暂不可用", "Some map tiles are unavailable").to_string()
+                                            i18n::tr(
+                                                self.language,
+                                                "部分瓦片暂不可用",
+                                                "Some map tiles are unavailable",
+                                            )
+                                            .to_string()
                                         } else {
-                                            if self.language == Language::Chinese { format!("{} 个瓦片已缓存", self.map.tiles.len()) } else { format!("{} tiles cached", self.map.tiles.len()) }
+                                            if self.language == Language::Chinese {
+                                                format!("{} 个瓦片已缓存", self.map.tiles.len())
+                                            } else {
+                                                format!("{} tiles cached", self.map.tiles.len())
+                                            }
                                         };
                                         if self.language == Language::Chinese {
-                                            format!("{count} 个定位点 · zoom {} · {tile_state}", self.map.zoom)
+                                            format!(
+                                                "{count} 个定位点 · zoom {} · {tile_state}",
+                                                self.map.zoom
+                                            )
                                         } else {
-                                            format!("{count} GPS points · zoom {} · {tile_state}", self.map.zoom)
+                                            format!(
+                                                "{count} GPS points · zoom {} · {tile_state}",
+                                                self.map.zoom
+                                            )
                                         }
                                     }),
                             ),
                     )
                     .child(self.map_toolbar(cx)),
             )
-            .child(self.map_element("map-full", Some(590.0), cx))
+            .child(self.map_element("map-full", None, cx))
             .into_any_element()
     }
     fn empty_state(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -2142,7 +4442,11 @@ impl AppView {
                             .px_3()
                             .border_b_1()
                             .border_color(cx.theme().border)
-                            .child(div().text_xs().font_semibold().child(i18n::tr(self.language, "活动概览", "Activity overview"))),
+                            .child(div().text_xs().font_semibold().child(i18n::tr(
+                                self.language,
+                                "活动概览",
+                                "Activity overview",
+                            ))),
                     )
                     .child(
                         v_flex()
@@ -2150,18 +4454,16 @@ impl AppView {
                             .items_center()
                             .justify_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .text_lg()
-                                    .font_semibold()
-                                    .child(i18n::tr(self.language, "加载活动后显示地图、数据概览与时间轴", "Load an activity to view maps, metrics, and timeline charts")),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(i18n::tr(self.language, "支持拖拽 FIT 文件到窗口，或点击项目面板右上角 +", "Drag a FIT file into the window or click + in the Project panel")),
-                            ),
+                            .child(div().text_lg().font_semibold().child(i18n::tr(
+                                self.language,
+                                "加载活动后显示地图、数据概览与时间轴",
+                                "Load an activity to view maps, metrics, and timeline charts",
+                            )))
+                            .child(div().text_xs().text_color(muted).child(i18n::tr(
+                                self.language,
+                                "支持拖拽 FIT 文件到窗口，或点击项目面板右上角 +",
+                                "Drag a FIT file into the window or click + in the Project panel",
+                            ))),
                     ),
             )
             .into_any_element()
@@ -2173,6 +4475,7 @@ impl AppView {
             match self.tab {
                 Tab::Overview => self.overview(cx),
                 Tab::Analysis => self.analysis(cx),
+                Tab::Compare => self.compare_tab(cx),
                 Tab::Map => self.map_tab(cx),
                 Tab::Laps => self.laps_tab(cx),
                 Tab::Zones => self.zones_tab(cx),
@@ -2199,6 +4502,117 @@ fn localized_subtitle(language: Language, session: &Session, offset_hours: i32) 
         parts.push(device.clone());
     }
     parts.join(" · ")
+}
+
+fn health_issue_detail(language: Language, issue: &HealthIssue, health: &DataHealth) -> String {
+    let gap_threshold = health
+        .median_interval
+        .map(|median| (median * 5.0).max(10.0))
+        .unwrap_or(10.0);
+    match issue.code {
+        "no_records" => i18n::tr(
+            language,
+            "未发现 record 消息",
+            "No record messages were found",
+        )
+        .to_string(),
+        "low_coverage" => {
+            if language == Language::Chinese {
+                format!("有数据通道平均覆盖 {:.0}%", health.average_coverage * 100.0)
+            } else {
+                format!(
+                    "Present record channels cover {:.0}% of samples",
+                    health.average_coverage * 100.0
+                )
+            }
+        }
+        "sampling_gaps" => {
+            if language == Language::Chinese {
+                format!(
+                    "{} 处采样间隔超过 {:.1} 秒",
+                    issue.affected_samples, gap_threshold
+                )
+            } else {
+                let noun = if issue.affected_samples == 1 {
+                    "gap"
+                } else {
+                    "gaps"
+                };
+                format!(
+                    "{} sampling {} exceeded {:.1}s",
+                    issue.affected_samples, noun, gap_threshold
+                )
+            }
+        }
+        "power_spikes" => {
+            if language == Language::Chinese {
+                format!("{} 个功率样本超出 0–2500 W", issue.affected_samples)
+            } else {
+                format!(
+                    "{} power samples were outside 0–2500 W",
+                    issue.affected_samples
+                )
+            }
+        }
+        "gps_jumps" => {
+            if language == Language::Chinese {
+                format!("{} 组相邻 GPS 定位点速度异常", issue.affected_samples)
+            } else {
+                format!(
+                    "{} consecutive GPS pairs implied impossible speed",
+                    issue.affected_samples
+                )
+            }
+        }
+        _ => issue.detail.clone(),
+    }
+}
+
+fn compare_metric_value(key: &str, value: Option<f64>) -> (String, &'static str) {
+    let unit = match key {
+        "distance" => "km",
+        "moving_time" => "",
+        "avg_speed" => "km/h",
+        "avg_power" | "normalized_power" => "W",
+        "avg_heart_rate" => "bpm",
+        "ascent" => "m",
+        "intensity_factor" => "",
+        "tss" => "TSS",
+        _ => "",
+    };
+    let text = match (key, value) {
+        (_, None) => "--".to_string(),
+        ("distance", Some(value)) => format::distance_km(value),
+        ("moving_time", Some(value)) => format::duration(value),
+        ("avg_speed", Some(value)) => format::speed(value),
+        ("avg_power" | "normalized_power", Some(value)) => format::integer(value),
+        ("avg_heart_rate" | "ascent", Some(value)) => format::integer(value),
+        ("intensity_factor", Some(value)) => format!("{value:.2}"),
+        ("tss", Some(value)) => format::integer(value),
+        (_, Some(value)) => format::one_decimal(value),
+    };
+    (text, unit)
+}
+
+fn compare_metric_delta(key: &str, delta: f64) -> String {
+    let sign = if delta >= 0.0 { "+" } else { "−" };
+    let magnitude = delta.abs();
+    match key {
+        "distance" => format!("{sign}{:.2} km", magnitude / 1000.0),
+        "moving_time" => format!("{sign}{}", format::duration(magnitude)),
+        "avg_speed" => format!("{sign}{:.1} km/h", magnitude * 3.6),
+        "avg_power" | "normalized_power" => format!("{sign}{:.0} W", magnitude),
+        "avg_heart_rate" => format!("{sign}{:.0} bpm", magnitude),
+        "ascent" => format!("{sign}{:.0} m", magnitude),
+        "intensity_factor" => format!("{sign}{magnitude:.2}"),
+        "tss" => format!("{sign}{magnitude:.0} TSS"),
+        _ => format!("{sign}{magnitude:.1}"),
+    }
+}
+
+fn signed_percent(value: f64) -> String {
+    let sign = if value >= 0.0 { "+" } else { "−" };
+    format!("{sign}{:.1}%", value.abs() * 100.0)
 }
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

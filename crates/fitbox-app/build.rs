@@ -17,6 +17,8 @@ fn main() {
         resource.set("OriginalFilename", "fitbox.exe");
         resource.set("FileVersion", env!("CARGO_PKG_VERSION"));
         resource.set("ProductVersion", env!("CARGO_PKG_VERSION"));
-        resource.compile().expect("failed to compile Windows resources");
+        resource
+            .compile()
+            .expect("failed to compile Windows resources");
     }
 }

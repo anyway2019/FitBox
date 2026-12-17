@@ -88,6 +88,19 @@ pub struct Record {
     pub cadence: Option<f64>,
     /// Ambient temperature in degrees Celsius.
     pub temperature: Option<f64>,
+    /// Numeric developer fields carried by this record, in file order.
+    pub developer_fields: Vec<DeveloperSample>,
+}
+
+/// One numeric developer field value attached to a record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeveloperSample {
+    pub name: String,
+    pub value: f64,
+    /// Developer identity when it could be resolved from the field catalog.
+    pub developer_data_index: Option<u8>,
+    /// Field definition number declared by the developer.
+    pub field_definition_number: Option<u8>,
 }
 
 impl Record {
@@ -134,6 +147,8 @@ pub struct Lap {
     pub end_t: f64,
     /// Trigger reported by the device, for example `distance` or `manual`.
     pub trigger: Option<String>,
+    /// Resolved session containing this lap, when the file has sessions.
+    pub session_index: Option<usize>,
     /// Statistics computed from the records inside the lap.
     pub stats: LapStats,
 }
@@ -141,6 +156,18 @@ pub struct Lap {
 /// Session-level totals as stored in the file (`session` message).
 #[derive(Debug, Clone, Default)]
 pub struct Session {
+    /// Session start time (`start_time`, field 2).
+    pub start_time: Option<DateTime<Utc>>,
+    /// Session end time (`timestamp`, field 253).
+    pub timestamp: Option<DateTime<Utc>>,
+    /// Session sport when present in the message.
+    pub sport: Option<String>,
+    pub sub_sport: Option<String>,
+    /// Record range resolved after the activity timeline is sorted.
+    pub record_start: usize,
+    pub record_end: usize,
+    pub start_t: f64,
+    pub end_t: f64,
     pub total_elapsed_time: Option<f64>,
     pub total_timer_time: Option<f64>,
     pub total_distance: Option<f64>,
@@ -155,6 +182,41 @@ pub struct Session {
     pub max_power: Option<f64>,
     pub avg_cadence: Option<f64>,
     pub threshold_power: Option<f64>,
+}
+
+/// Metadata for one developer field declared in the file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DeveloperFieldInfo {
+    pub developer_data_index: u8,
+    pub field_definition_number: u8,
+    pub name: String,
+    pub units: String,
+    pub native_field: Option<String>,
+    pub scale: Option<f64>,
+    pub offset: Option<f64>,
+    pub application: Option<String>,
+}
+
+/// One HRV message. FIT stores RR intervals as an array, not as per-record
+/// scalar samples, so this stays a separate timeline object.
+#[derive(Debug, Clone, Default)]
+pub struct HrvSample {
+    /// Timestamp of the preceding record when one was available.
+    pub timestamp: Option<DateTime<Utc>>,
+    /// Seconds since the first record.
+    pub t: Option<f64>,
+    /// RR intervals in seconds, as decoded by fitparser.
+    pub rr_intervals: Vec<f64>,
+}
+
+/// Timer, sport-change, or other FIT event retained for session reconstruction.
+#[derive(Debug, Clone, Default)]
+pub struct ActivityEvent {
+    pub timestamp: Option<DateTime<Utc>>,
+    pub t: Option<f64>,
+    pub category: String,
+    pub kind: String,
+    pub event_group: Option<u32>,
 }
 
 /// One unprocessed FIT message, kept for the raw data tab.
@@ -184,11 +246,22 @@ pub struct Activity {
     pub max_heart_rate: Option<f64>,
     pub resting_heart_rate: Option<f64>,
     pub weight_kg: Option<f64>,
+    /// Primary session kept for backwards compatibility (the last session).
     pub session: Option<Session>,
-    /// Per-second samples ordered by time.
+    /// Every session message in file order, with resolved record ranges.
+    pub sessions: Vec<Session>,
+    /// Per-record samples ordered by time. Samples are not assumed to be 1 Hz.
     pub records: Vec<Record>,
     pub laps: Vec<Lap>,
+    /// HRV messages are kept separate from scalar record channels.
+    pub hrv_samples: Vec<HrvSample>,
+    pub events: Vec<ActivityEvent>,
+    /// Declarations for numeric developer channels found in the file.
+    pub developer_field_descriptions: Vec<DeveloperFieldInfo>,
     pub raw_messages: Vec<RawMessage>,
+    /// Whether missing channels were reconstructed rather than read from file.
+    pub distance_derived_from_gps: bool,
+    pub speed_derived_from_distance: bool,
     /// Set when the file had to be read with CRC validation switched off.
     pub parse_warning: Option<String>,
 }
