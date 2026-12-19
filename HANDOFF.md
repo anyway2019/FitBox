@@ -1,8 +1,8 @@
 # FitBox 工程交接与上下文锚点
 
-> 最后更新：2026-12-18
+> 最后更新：2026-12-19
 > 工作区：`D:\fork\FitBox`
-> 分支 / 基线：`main` / `4230c83 feat: release FitBox 0.1.2 with bilingual UI`
+> 分支 / 基线：`main` / `fd62ab8 feat: complete FitBox 0.3 insight foundation`
 > 本文件是长任务的**唯一持久事实源**。进入新上下文或上下文压缩恢复后，先读 `AGENTS.md` 与本文件，再决定下一步；不要从旧聊天记录猜当前状态。
 
 ---
@@ -29,18 +29,16 @@
 - 默认中文，支持英文切换；保留中文 README 默认、英文 README 链接。
 - 地图使用无需 API Key 的公共瓦片源；网络失败时可降级，不出现付费 Key 水印。
 
-### 1.2 当前阶段目标（Milestone 0.3 · Insight Foundation）
+### 1.2 当前阶段目标（Milestone 0.4 · Library & Trust）
 
-把产品方案中的 P0 能力真正落到工程中，并修复发布后用户指出的体验问题：
+在 M0.3 Insight Foundation 已提交的基础上，按产品方案把库、可信上下文与交付闭环补齐：
 
-1. 通用通道注册表（native + developer fields），开发者字段按唯一身份区分。
-2. 多 Session、Event、Lap、SubSport 语义正确；不把数值枚举直接暴露给用户。
-3. HRV 独立轨道，不强行混进逐秒 record。
-4. 自动区间检测、解释、置信度、手动编辑。
-5. 多活动四通道对比、归一化、差值、最大差异窗口。
-6. 功率-时长曲线、洞察卡、事件时间线、区间横向柱状图。
-7. 地图：无 Key 深色瓦片、完整轨迹、自动 fit、手动缩放不被 resize 覆盖。
-8. 全量信息可视化：数据页、事件、原始消息、开发者字段、健康/字段覆盖。
+1. 本地活动库与搜索。
+2. 长期训练趋势。
+3. 爬坡估算和重复路线。
+4. 天气与装备上下文。
+5. 修复另存和完整导出。
+6. 报告布局预设。
 
 ### 1.3 用户本轮明确指令
 
@@ -69,11 +67,11 @@
 
 ### 2.1 工作树状态
 
-- HEAD：`4230c83 feat: release FitBox 0.1.2 with bilingual UI`
-- 用户已授权按里程碑提交；提交前当前改动为 Milestone 0.3 候选提交，未 push / 未 release。
-- 工作树处于“代码与实机验证完成、等待用户验收”的脏状态；文件清单见 §4。
+- HEAD：`fd62ab8 feat: complete FitBox 0.3 insight foundation`
+- Milestone 0.3 已作为独立提交完成；本地 `main` 领先 `origin/main` 1 个提交，未 push / 未 release。
+- 工作树当前干净，`git status --short` 无输出；本轮只更新 `HANDOFF.md` 的任务状态。
 - 最近一次实机进程：`target\debug\fitbox.exe`，PID `30168`，已加载 `smoke-multisport.fit`、`smoke-ride.fit`、`smoke-run.fit`。
-- 最终构建验证已完成，本轮没有已知阻塞项。
+- M0.3 最终构建验证已完成；此前“目标受限不能继续”的根因是交接文件仍把已提交的 M0.3 当作待办任务。
 
 ### 2.2 已完成并有代码落地的能力
 
@@ -127,15 +125,25 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - `smoke-multisport.fit` Laps：All 4 圈、S1 2 圈、S2 2 圈；Data All 6 个事件、S2 过滤为 3 个事件，显示 `timer/start`、`lap/marker`、`timer/stop`。
 - 中英切换后 Map、Laps、Data 与健康提示正常；未发现本轮涉及的硬编码中文残留。
 
+### 2.4 本轮“目标受限不能继续”排查验证
+
+- 现象：`HANDOFF.md` 的 §3 仍把“提交 Milestone 0.3”作为当前唯一活动任务，但 HEAD 已是 `fd62ab8`，工作树没有 M0.3 候选改动。
+- 处理：仅更新 `HANDOFF.md`，把 HEAD、当前阶段、当前唯一活动任务、文件清单状态和下一步改为 post-M0.3 / 进入 M0.4。
+- 验证命令（PowerShell 加载 `scripts/vsenv.ps1`）：
+  - `git diff --check`：通过，无 whitespace 错误。
+  - `cargo check -p fitbox-app`：通过。
+  - `cargo test -p fitbox-core`：通过，1 + 4 + 11 + 10 个测试与 1 个 doctest 全绿。
+
 ---
 
-## 3. 当前唯一活动任务：提交 Milestone 0.3，随后进入 Milestone 0.4
+## 3. 当前唯一活动任务：进入 Milestone 0.4 · Library & Trust
 
 ### 3.1 完成状态
 
-- Milestone 0.3 工程实现与实机验收已完成，§7 验收项全部勾选；作为首个独立里程碑提交。
+- Milestone 0.3 工程实现与实机验收已完成，§7 验收项全部勾选，并已提交为 `fd62ab8`。
 - 提交后不停止：按用户要求继续推进 Milestone 0.4、Milestone 0.5；每个里程碑完成验证后单独 commit。
-- 当前进程保持打开，方便用户直接检查最终界面。
+- 当前未 push、未 release；用户未授权 push、GitHub Release、删除历史 React 项目。
+- 当前进程是否仍打开不影响仓库状态；如仍在，可继续用于人工检查最终界面。
 
 ### 3.2 关键语义决定（后续不要回退）
 
@@ -152,16 +160,16 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-1. 提交 Milestone 0.3 当前工作树（一个里程碑 commit）。
-2. 读取 `docs/product/FITBOX_PRODUCT_PLAN.md` 的 Milestone 0.4 条目，逐项实现并测试。
-3. 每项验证后更新 HANDOFF，再提交对应里程碑；全部 0.4 完成后进入 0.5。
+1. 从 `docs/product/FITBOX_PRODUCT_PLAN.md` 的 Milestone 0.4 条目拆出可验收切片。
+2. 按切片实现并测试；每个切片验证后更新 HANDOFF。
+3. 全部 0.4 完成后单独 commit 里程碑，再进入 0.5。
 4. 未获单独授权前不 push、不创建 GitHub Release、不删除历史 React 代码。
 
 ---
 
 ## 4. 工作树文件清单
 
-### 4.1 已修改的跟踪文件
+### 4.1 已包含在 HEAD `fd62ab8` 中的 M0.3 文件
 
 ```text
 HANDOFF.md
@@ -184,7 +192,7 @@ crates/fitbox-core/src/tiles.rs
 crates/fitbox-core/tests/fit_file.rs
 ```
 
-### 4.2 未跟踪但必须保留的交付物
+### 4.2 已随 `fd62ab8` 提交且必须保留的交付物
 
 ```text
 AGENTS.md
@@ -371,6 +379,6 @@ cargo run -p fitbox-core --example make_smoke
 
 ## 10. 交接结论
 
-**已完成 Milestone 0.3**：通用通道、Session/Event/Lap 语义、HRV、区间、对比、PDC、洞察、地图、无 Key 瓦片、双语与全部实机验收均已完成。
-**当前状态**：构建与测试全绿；用户已授权按里程碑提交并继续向最终里程碑推进，但尚未授权 push / GitHub Release。
-**下一步**：提交 Milestone 0.3，然后进入 Milestone 0.4 · Library & Trust；每个里程碑验证后单独提交，完成后进入 Milestone 0.5 · Moat。
+**已完成 Milestone 0.3**：通用通道、Session/Event/Lap 语义、HRV、区间、对比、PDC、洞察、地图、无 Key 瓦片、双语与全部实机验收均已完成，提交为 `fd62ab8`。
+**当前状态**：工作树干净，本地领先 `origin/main` 1 个提交；已解除“提交 M0.3”这个已完成目标造成的交接阻塞。
+**下一步**：进入 Milestone 0.4 · Library & Trust；每个里程碑验证后单独提交，完成后进入 Milestone 0.5 · Moat。
