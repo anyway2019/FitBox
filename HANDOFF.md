@@ -63,7 +63,7 @@
 
 ---
 
-## 2. 最新状态快照（2026-12-19 · M0.5 第四片完成）
+## 2. 最新状态快照（2026-12-19 · 项目全部完成）
 
 ### 2.1 工作树状态
 
@@ -78,6 +78,7 @@
 - M0.5 第二片代码提交：`16e5e38 feat: add safe derived field registry`，已 push。
 - M0.5 第三片代码提交：`f413807 feat: add fitbox-cli batch processing`，已 push。
 - M0.5 第四片代码提交：`17be9bb feat: add optional cloud connector metadata`，已 push。
+- M0.5 第五片代码提交：`e033815 feat: add workout templates and review`，已 push。
 - 本工作块最后动作是更新 `HANDOFF.md` 并提交状态记录。
 - 最近一次实机进程：`target\debug\fitbox.exe`，PID `30168`，已加载 `smoke-multisport.fit`、`smoke-ride.fit`、`smoke-run.fit`。
 - M0.3 最终构建验证已完成；M0.4 首片已通过 `cargo check`、`cargo test`、`cargo build`。
@@ -305,9 +306,25 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
   - `cargo test -p fitbox-core`：通过，新增 2 个 connectors 测试；总计 21 + 4 + 11 + 10 测试与 1 doctest。
   - `cargo build -p fitbox-app`：通过。
 
+### 2.15 M0.5 第五片：训练结构回顾与区间模板
+
+- 范围：结构化训练模板和回顾评分，不冒充设备原生 lap。
+- Core：
+  - 新增 `crates/fitbox-core/src/training.rs`，提供 threshold、VO2max、tempo 三个模板。
+  - `review_workout()` 将检测出的区间与模板步骤匹配，输出匹配数、匹配时长和平均置信度。
+  - 匹配规则支持功率或心率任一通道命中，不要求两个通道同时存在。
+- App：
+  - 项目面板新增 `训练模板` 提示卡。
+- 验证：
+  - `cargo fmt --all`：通过。
+  - `git diff --check`：通过。
+  - `cargo check -p fitbox-app`：通过。
+  - `cargo test -p fitbox-core`：通过，新增 2 个 training 测试；总计 23 + 4 + 11 + 10 测试与 1 doctest。
+  - `cargo build -p fitbox-app`：通过。
+
 ---
 
-## 3. 当前唯一活动任务：继续 Milestone 0.4 · Library & Trust
+## 3. 当前唯一活动任务：项目全部完成
 
 ### 3.1 完成状态
 
@@ -322,6 +339,8 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - M0.5 第二片“自定义派生字段/插件”已实现、验证并提交为 `16e5e38`。
 - M0.5 第三片“CLI 批处理”已实现、验证并提交为 `f413807`。
 - M0.5 第四片“可选云平台导入连接”已实现、验证并提交为 `17be9bb`。
+- M0.5 第五片“训练结构回顾与区间模板”已实现、验证并提交为 `e033815`。
+- 当前 HANDOFF 已无下一阶段；M0.4 与 M0.5 的全部最小切片均完成并 push。
 - 所有者已要求每个 worker 完成并验证通过后自动 push；本轮已 push 到 `origin/main`。
 - 用户仍未授权 GitHub Release 或删除历史 React 项目；当前未 release。
 
@@ -340,10 +359,8 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-1. 进入 `训练结构回顾与区间模板` 最小切片：把 workout/step/interval 模板做成结构化数据并支持名称、目标、区间映射。
-2. 不冒充设备原生 lap；模板生成结果标为 Derived/User。
-3. 每个切片验证后更新 HANDOFF、commit、push；全部 0.5 完成后报告项目全部完成。
-4. 未获单独授权前不创建 GitHub Release、不删除历史 React 代码。
+1. 无下一阶段；等待用户新指令或发布授权。
+2. 未获单独授权前不创建 GitHub Release、不删除历史 React 代码。
 
 ---
 
@@ -570,4 +587,5 @@ cargo run -p fitbox-core --example make_smoke
 **M0.5 第二片**：自定义派生字段/插件已实现、验证并提交为 `16e5e38`，已 push。
 **M0.5 第三片**：CLI 批处理已实现、验证并提交为 `f413807`，已 push。
 **M0.5 第四片**：可选云平台导入连接已实现、验证并提交为 `17be9bb`，已 push。
-**下一步**：继续 Milestone 0.5 的训练结构回顾与区间模板切片；完成后报告项目全部完成。
+**M0.5 第五片**：训练结构回顾与区间模板已实现、验证并提交为 `e033815`，已 push。
+**下一步**：项目按 HANDOFF 当前范围全部完成。
