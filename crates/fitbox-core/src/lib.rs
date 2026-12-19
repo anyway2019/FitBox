@@ -29,6 +29,7 @@ pub mod routes;
 pub mod series;
 pub mod synth;
 pub mod tiles;
+pub mod training;
 pub mod trends;
 pub mod weather;
 
@@ -53,6 +54,9 @@ pub use parse::{load_activity, parse_activity, ParseError};
 pub use presets::{layout_presets, LayoutPreset, WorkspacePreset};
 pub use report::{write_report_package, ReportError, ReportPackage};
 pub use routes::{detect_climbs, repeated_routes, route_signature, Climb, RepeatedRoute};
+pub use training::{
+    builtin_templates, review_workout, template_by_id, IntervalTemplate, WorkoutReview, WorkoutStep,
+};
 pub use trends::{weekly_trends, WeeklyTrend};
 pub use weather::{
     fetch_weather, parse_open_meteo_response, WeatherError, WeatherPoint, WeatherQuery,

@@ -3670,6 +3670,30 @@ impl AppView {
                     }),
             )
             .into_any_element();
+        let training_templates = fitbox_core::builtin_templates().len();
+        let training_card = v_flex()
+            .w_full()
+            .gap_1()
+            .p_3()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background.opacity(0.04))
+            .child(div().text_xs().font_semibold().child(i18n::tr(
+                language,
+                "训练模板",
+                "Training templates",
+            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(if language == Language::Chinese {
+                        format!("{training_templates} 个内置结构模板")
+                    } else {
+                        format!("{training_templates} built-in structure templates")
+                    }),
+            )
+            .into_any_element();
         let current_card =
             self.current().map(|session| {
                 let sport = session
@@ -3945,6 +3969,7 @@ impl AppView {
             .child(derived_card)
             .child(cli_card)
             .child(cloud_card)
+            .child(training_card)
             .child(h_flex().w_full().px_3().pb_2().pt_1().child(
                 if let Some(input) = self.search_input.as_ref() {
                     Input::new(input)
