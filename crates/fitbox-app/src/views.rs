@@ -3631,6 +3631,45 @@ impl AppView {
                 "fitbox-cli supports multi-file summary and export",
             )))
             .into_any_element();
+        let cloud_count = fitbox_core::available_connectors()
+            .iter()
+            .filter(|connector| connector.enabled)
+            .count();
+        let cloud_card = v_flex()
+            .w_full()
+            .gap_1()
+            .p_3()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background.opacity(0.06))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_baseline()
+                    .justify_between()
+                    .child(div().text_xs().font_semibold().child(i18n::tr(
+                        language,
+                        "云平台导入",
+                        "Cloud imports",
+                    )))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(i18n::tr(language, "可选", "Optional")),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(if language == Language::Chinese {
+                        format!("{cloud_count} 个连接器已启用")
+                    } else {
+                        format!("{cloud_count} connectors enabled")
+                    }),
+            )
+            .into_any_element();
         let current_card =
             self.current().map(|session| {
                 let sport = session
@@ -3905,6 +3944,7 @@ impl AppView {
             .child(preset_card)
             .child(derived_card)
             .child(cli_card)
+            .child(cloud_card)
             .child(h_flex().w_full().px_3().pb_2().pt_1().child(
                 if let Some(input) = self.search_input.as_ref() {
                     Input::new(input)
