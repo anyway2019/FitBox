@@ -64,6 +64,18 @@ impl Tab {
             Tab::Data => i18n::tab_label(language, 6),
         }
     }
+
+    fn from_index(index: usize) -> Tab {
+        match index {
+            1 => Tab::Analysis,
+            2 => Tab::Compare,
+            3 => Tab::Map,
+            4 => Tab::Laps,
+            5 => Tab::Zones,
+            6 => Tab::Data,
+            _ => Tab::Overview,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -3507,6 +3519,70 @@ impl AppView {
                 )
                 .into_any_element()
         });
+        let presets = fitbox_core::layout_presets();
+        let preset_card = v_flex()
+            .w_full()
+            .gap_1()
+            .p_3()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background.opacity(0.12))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_baseline()
+                    .justify_between()
+                    .child(div().text_xs().font_semibold().child(i18n::tr(
+                        language,
+                        "布局预设",
+                        "Layout presets",
+                    )))
+                    .child(div().text_xs().text_color(muted).child(i18n::tr(
+                        language,
+                        "报告 = 概览",
+                        "Report = Overview",
+                    ))),
+            )
+            .children(presets.iter().map(|preset| {
+                let index = preset.tab_index;
+                let selected = self.tab == Tab::from_index(index);
+                let label = match preset.preset {
+                    fitbox_core::WorkspacePreset::Overview => {
+                        i18n::tr(language, "概览", "Overview")
+                    }
+                    fitbox_core::WorkspacePreset::Analyze => i18n::tr(language, "分析", "Analyze"),
+                    fitbox_core::WorkspacePreset::Compare => i18n::tr(language, "对比", "Compare"),
+                    fitbox_core::WorkspacePreset::Report => i18n::tr(language, "报告", "Report"),
+                };
+                div()
+                    .id(format!("layout-preset-{}", preset.preset.code()))
+                    .role(Role::Button)
+                    .w_full()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(if selected {
+                        theme::hex(theme::ACCENT).opacity(0.40)
+                    } else {
+                        transparent_black()
+                    })
+                    .bg(if selected {
+                        theme::hex(theme::ACCENT).opacity(0.13)
+                    } else {
+                        transparent_black()
+                    })
+                    .text_xs()
+                    .font_semibold()
+                    .cursor_pointer()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        this.tab = Tab::from_index(index);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }))
+            .into_any_element();
         let current_card =
             self.current().map(|session| {
                 let sport = session
@@ -3778,6 +3854,7 @@ impl AppView {
             .when_some(route_card, |this, card| this.child(card))
             .when_some(context_card, |this, card| this.child(card))
             .when_some(export_card, |this, card| this.child(card))
+            .child(preset_card)
             .child(h_flex().w_full().px_3().pb_2().pt_1().child(
                 if let Some(input) = self.search_input.as_ref() {
                     Input::new(input)
