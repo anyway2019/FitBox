@@ -3583,6 +3583,36 @@ impl AppView {
                     .into_any_element()
             }))
             .into_any_element();
+        let derived_count = fitbox_core::DerivedFieldRegistry::builtin().list().len();
+        let derived_card = v_flex()
+            .w_full()
+            .gap_1()
+            .p_3()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background.opacity(0.1))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_baseline()
+                    .justify_between()
+                    .child(div().text_xs().font_semibold().child(i18n::tr(
+                        language,
+                        "派生字段 / 插件",
+                        "Derived fields / plugins",
+                    )))
+                    .child(div().text_xs().text_color(muted).child(i18n::tr(
+                        language,
+                        "安全注册表",
+                        "Safe registry",
+                    ))),
+            )
+            .child(div().text_xs().child(if language == Language::Chinese {
+                format!("{derived_count} 个内置派生字段")
+            } else {
+                format!("{derived_count} built-in derived fields")
+            }))
+            .into_any_element();
         let current_card =
             self.current().map(|session| {
                 let sport = session
@@ -3855,6 +3885,7 @@ impl AppView {
             .when_some(context_card, |this, card| this.child(card))
             .when_some(export_card, |this, card| this.child(card))
             .child(preset_card)
+            .child(derived_card)
             .child(h_flex().w_full().px_3().pb_2().pt_1().child(
                 if let Some(input) = self.search_input.as_ref() {
                     Input::new(input)
