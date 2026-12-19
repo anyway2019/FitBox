@@ -16,6 +16,7 @@ pub mod compare;
 pub mod format;
 pub mod geo;
 pub mod intervals;
+pub mod library;
 pub mod metrics;
 pub mod model;
 pub mod parse;
@@ -29,6 +30,10 @@ pub use compare::{
     CompareChannel, Divergence, MetricDelta,
 };
 pub use intervals::{apply_edits, detect_intervals, Interval, IntervalEdit, IntervalSource};
+pub use library::{
+    default_library_path, load_library, save_library, upsert_activity, LibraryEntry, LibraryError,
+    LibraryIndex,
+};
 pub use model::{
     Activity, ActivityEvent, DeveloperFieldInfo, DeveloperSample, HrvSample, Lap, LapStats,
     RawMessage, Record, Session, Sport,

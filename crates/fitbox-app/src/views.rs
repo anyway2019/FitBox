@@ -1,5 +1,6 @@
 //! The application window: activity list, tabs, and every analysis panel.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -15,6 +16,7 @@ use fitbox_core::metrics::ValueSource;
 use fitbox_core::model::Activity;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::table::{DataTable, TableState};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
@@ -102,10 +104,22 @@ pub struct AppView {
     split_drag_start_y: f32,
     split_start_height: f32,
     language: Language,
+    library_index: fitbox_core::LibraryIndex,
+    library_path: Option<PathBuf>,
+    search_input: Option<Entity<InputState>>,
+    search_query: String,
 }
 
 impl AppView {
     pub fn new(files: Vec<PathBuf>, cx: &mut Context<Self>) -> AppView {
+        let library_path = fitbox_core::default_library_path();
+        let library_index = library_path
+            .as_deref()
+            .map(fitbox_core::load_library)
+            .transpose()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         let mut view = AppView {
             sessions: Vec::new(),
             selected: None,
@@ -133,9 +147,30 @@ impl AppView {
             split_drag_start_y: 0.0,
             split_start_height: 372.0,
             language: Language::Chinese,
+            library_index,
+            library_path,
+            search_input: None,
+            search_query: String::new(),
         };
-        for path in files {
-            view.load_file(&path, cx);
+        let startup_paths = if files.is_empty() {
+            view.library_index
+                .entries
+                .iter()
+                .map(|entry| PathBuf::from(&entry.path))
+                .filter(|path| path.is_file())
+                .collect()
+        } else {
+            files
+        };
+        let mut seen = HashSet::new();
+        for path in startup_paths {
+            let key = path
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase();
+            if path.is_file() && seen.insert(key) {
+                view.load_file(&path, cx);
+            }
         }
         view
     }
@@ -144,12 +179,74 @@ impl AppView {
 
     fn load_file(&mut self, path: &Path, cx: &mut Context<Self>) {
         match fitbox_core::load_activity(path) {
-            Ok(activity) => self.push_activity(activity, cx),
+            Ok(activity) => {
+                let library_activity = activity.clone();
+                fitbox_core::upsert_activity(&mut self.library_index, path, &library_activity);
+                self.push_activity(activity, cx);
+                self.save_library();
+                cx.notify();
+            }
             Err(error) => {
                 self.error = Some(format!("{}: {error}", path.display()));
                 cx.notify();
             }
         }
+    }
+
+    fn save_library(&mut self) {
+        let Some(path) = self.library_path.clone() else {
+            return;
+        };
+        if let Err(error) = fitbox_core::save_library(&self.library_index, &path) {
+            if self.error.is_none() {
+                self.error = Some(format!("library: {error}"));
+            }
+        }
+    }
+
+    fn ensure_search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_input.is_some() {
+            return;
+        }
+        let placeholder = i18n::tr(
+            self.language,
+            "搜索文件名、运动或设备",
+            "Search file, sport, or device",
+        );
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        cx.subscribe(&input, |this, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.search_query = input.read(cx).value().trim().to_ascii_lowercase();
+                cx.notify();
+            }
+        })
+        .detach();
+        self.search_input = Some(input);
+    }
+
+    fn matches_search(&self, session: &Session) -> bool {
+        let query = self.search_query.as_str();
+        if query.is_empty() {
+            return true;
+        }
+        let sport = i18n::sport_label(self.language, session.activity.sport);
+        let start_time = session
+            .activity
+            .start_time
+            .map(|time| time.to_rfc3339())
+            .unwrap_or_default();
+        let values = [
+            session.title(),
+            sport.to_ascii_lowercase(),
+            session
+                .activity
+                .device_name
+                .clone()
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+            start_time.to_ascii_lowercase(),
+        ];
+        values.into_iter().any(|value| value.contains(query))
     }
 
     fn push_activity(&mut self, activity: Activity, cx: &mut Context<Self>) {
@@ -3268,7 +3365,12 @@ impl AppView {
             });
 
         let mut rows = Vec::new();
-        for (index, session) in self.sessions.iter().enumerate() {
+        for (index, session) in self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, session)| self.matches_search(session))
+        {
             let selected = self.selected == Some(index);
             let sport = session
                 .activity
@@ -3353,6 +3455,17 @@ impl AppView {
             );
         }
 
+        let visible_count = rows.len();
+        let total_sessions = self.sessions.len();
+        let empty_text = if total_sessions == 0 {
+            i18n::tr(
+                language,
+                "拖入 FIT 文件，或点击右上角 +",
+                "Drop a FIT file here or click +",
+            )
+        } else {
+            i18n::tr(language, "没有匹配的活动", "No matching activities")
+        };
         let list = if rows.is_empty() {
             div()
                 .flex_1()
@@ -3363,11 +3476,7 @@ impl AppView {
                 .p_4()
                 .text_xs()
                 .text_color(muted)
-                .child(i18n::tr(
-                    language,
-                    "拖入 FIT 文件，或点击右上角 +",
-                    "Drop a FIT file here or click +",
-                ))
+                .child(empty_text)
                 .into_any_element()
         } else {
             div()
@@ -3408,10 +3517,15 @@ impl AppView {
                             .items_center()
                             .gap_2()
                             .child(div().text_xs().text_color(muted).child(
-                                if language == Language::Chinese {
-                                    format!("{} 个文件", self.sessions.len())
+                                if language == Language::Chinese && visible_count == total_sessions
+                                {
+                                    format!("{} 个文件", total_sessions)
+                                } else if language == Language::Chinese {
+                                    format!("{}/{} 个文件", visible_count, total_sessions)
+                                } else if visible_count == total_sessions {
+                                    format!("{} files", total_sessions)
                                 } else {
-                                    format!("{} files", self.sessions.len())
+                                    format!("{visible_count}/{total_sessions} files")
                                 },
                             ))
                             .child(
@@ -3443,6 +3557,17 @@ impl AppView {
                     ),
             )
             .when_some(current_card, |this, card| this.child(card))
+            .child(h_flex().w_full().px_3().pb_2().pt_1().child(
+                if let Some(input) = self.search_input.as_ref() {
+                    Input::new(input)
+                        .id("project-search")
+                        .aria_label(i18n::tr(language, "搜索活动", "Search activities"))
+                        .w_full()
+                        .into_any_element()
+                } else {
+                    div().into_any_element()
+                },
+            ))
             .child(
                 h_flex()
                     .h(px(28.))
@@ -4616,6 +4741,7 @@ fn signed_percent(value: f64) -> String {
 }
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_search_input(window, cx);
         self.request_map_tiles(cx);
         v_flex()
             .size_full()

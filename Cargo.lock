@@ -1691,6 +1691,8 @@ version = "0.1.2"
 dependencies = [
  "chrono",
  "fitparser",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "ureq",
 ]
