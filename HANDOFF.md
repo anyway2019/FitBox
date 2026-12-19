@@ -63,7 +63,7 @@
 
 ---
 
-## 2. 最新状态快照（2026-12-19 · M0.5 第一片完成）
+## 2. 最新状态快照（2026-12-19 · M0.5 第二片完成）
 
 ### 2.1 工作树状态
 
@@ -75,6 +75,7 @@
 - M0.4 第五片代码提交：`e1a9da0 feat: add export and repair preview slice`，已 push。
 - M0.4 第六片代码提交：`0a42c7c feat: add report layout preset slice`，已 push。
 - M0.5 第一片代码提交：`75654cb feat: add shareable local report package`，已 push。
+- M0.5 第二片代码提交：`16e5e38 feat: add safe derived field registry`，已 push。
 - 本工作块最后动作是更新 `HANDOFF.md` 并提交状态记录。
 - 最近一次实机进程：`target\debug\fitbox.exe`，PID `30168`，已加载 `smoke-multisport.fit`、`smoke-ride.fit`、`smoke-run.fit`。
 - M0.3 最终构建验证已完成；M0.4 首片已通过 `cargo check`、`cargo test`、`cargo build`。
@@ -253,6 +254,22 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
   - `cargo test -p fitbox-core`：通过，新增 2 个 report 测试；总计 17 + 4 + 11 + 10 测试与 1 doctest。
   - `cargo build -p fitbox-app`：通过。
 
+### 2.12 M0.5 第二片：自定义派生字段/插件
+
+- 范围：只做安全注册表，不执行任意插件代码。
+- Core：
+  - 新增 `crates/fitbox-core/src/derived.rs`，提供 `DerivedFieldRegistry`、`DerivedFieldSpec`、`valid_expression()`。
+  - 内置 `power_to_weight` 和 `grade_smoothed` 两个派生字段说明。
+  - 拒绝包含 `unsafe`、`include`、`load`、`http` 等高风险表达式。
+- App：
+  - 项目面板新增 `派生字段 / 插件` 卡，显示内置安全注册表数量。
+- 验证：
+  - `cargo fmt --all`：通过。
+  - `git diff --check`：通过。
+  - `cargo check -p fitbox-app`：通过。
+  - `cargo test -p fitbox-core`：通过，新增 2 个 derived 测试；总计 19 + 4 + 11 + 10 测试与 1 doctest。
+  - `cargo build -p fitbox-app`：通过。
+
 ---
 
 ## 3. 当前唯一活动任务：继续 Milestone 0.4 · Library & Trust
@@ -267,6 +284,7 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - M0.4 第五片“修复另存和完整导出”已实现、验证并提交为 `e1a9da0`。
 - M0.4 第六片“报告布局预设”已实现、验证并提交为 `0a42c7c`。
 - M0.5 第一片“可分享本地报告包”已实现、验证并提交为 `75654cb`。
+- M0.5 第二片“自定义派生字段/插件”已实现、验证并提交为 `16e5e38`。
 - 所有者已要求每个 worker 完成并验证通过后自动 push；本轮已 push 到 `origin/main`。
 - 用户仍未授权 GitHub Release 或删除历史 React 项目；当前未 release。
 
@@ -285,8 +303,8 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-1. 进入 `自定义派生字段/插件` 最小切片：用 core 侧派生字段注册表和简单表达式说明可扩展性。
-2. 不加载任意代码，不引入不安全插件执行。
+1. 进入 `CLI 批处理` 最小切片：新增一个 fitbox-cli 示例或 core CLI 入口，支持批量汇总 JSON/CSV/GPX。
+2. 不修改原始 FIT，不加载任意插件。
 3. 每个切片验证后更新 HANDOFF、commit、push；全部 0.5 完成后报告项目全部完成。
 4. 未获单独授权前不创建 GitHub Release、不删除历史 React 代码。
 
@@ -512,4 +530,5 @@ cargo run -p fitbox-core --example make_smoke
 **M0.4 第五片**：修复另存和完整导出已实现、验证并提交为 `e1a9da0`，已 push。
 **M0.4 第六片**：报告布局预设已实现、验证并提交为 `0a42c7c`，已 push。
 **M0.5 第一片**：可分享本地报告包已实现、验证并提交为 `75654cb`，已 push。
-**下一步**：继续 Milestone 0.5 的自定义派生字段/插件切片；每个验证后 commit + push，完成后继续剩余 M0.5 项。
+**M0.5 第二片**：自定义派生字段/插件已实现、验证并提交为 `16e5e38`，已 push。
+**下一步**：继续 Milestone 0.5 的 CLI 批处理切片；每个验证后 commit + push，完成后继续剩余 M0.5 项。
