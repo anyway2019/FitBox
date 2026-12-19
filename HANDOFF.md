@@ -63,15 +63,15 @@
 
 ---
 
-## 2. 最新状态快照（2026-12-18 · P0 已验证）
+## 2. 最新状态快照（2026-12-19 · M0.4 首片完成）
 
 ### 2.1 工作树状态
 
-- HEAD：`fd62ab8 feat: complete FitBox 0.3 insight foundation`
-- Milestone 0.3 已作为独立提交完成；本地 `main` 领先 `origin/main` 1 个提交，未 push / 未 release。
-- 工作树当前干净，`git status --short` 无输出；本轮只更新 `HANDOFF.md` 的任务状态。
+- M0.4 首片代码提交：`14d804b feat: add local activity library and search`
+- Milestone 0.3 已提交；交接修复提交为 `4077f67`；M0.4 首片提交为 `14d804b`，均已 push 到 `origin/main`。
+- 本工作块最后动作是更新 `HANDOFF.md` 并提交状态记录。
 - 最近一次实机进程：`target\debug\fitbox.exe`，PID `30168`，已加载 `smoke-multisport.fit`、`smoke-ride.fit`、`smoke-run.fit`。
-- M0.3 最终构建验证已完成；此前“目标受限不能继续”的根因是交接文件仍把已提交的 M0.3 当作待办任务。
+- M0.3 最终构建验证已完成；M0.4 首片已通过 `cargo check`、`cargo test`、`cargo build`。
 
 ### 2.2 已完成并有代码落地的能力
 
@@ -134,16 +134,34 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
   - `cargo check -p fitbox-app`：通过。
   - `cargo test -p fitbox-core`：通过，1 + 4 + 11 + 10 个测试与 1 个 doctest 全绿。
 
+### 2.5 M0.4 首片：本地活动库与搜索
+
+- 范围：只实现“本地活动库与搜索”的最小可验收切片，不扩展其他 M0.4 项。
+- Core：
+  - 新增 `crates/fitbox-core/src/library.rs`，JSON 索引只保存路径与轻量元数据，不复制原始 FIT。
+  - 启动时读取 `%APPDATA%\FitBox\library.json`（支持 `FITBOX_LIBRARY_FILE` 覆盖）；无文件时返回空库。
+  - `upsert_activity()` 按规范化路径去重；`search()` / `matches()` 支持路径、文件名、运动、设备、开始时间过滤。
+- App：
+  - `views.rs` 启动时若未传 CLI 文件，则从本地库恢复有效 FIT 路径并加载。
+  - 成功导入/加载后写入本地库；重复路径去重。
+  - 项目面板新增搜索输入，实时过滤当前已加载活动；空结果显示 `没有匹配的活动` / `No matching activities`。
+- 验证：
+  - `cargo fmt --all`：通过。
+  - `git diff --check`：通过。
+  - `cargo check -p fitbox-app`：通过。
+  - `cargo test -p fitbox-core`：通过，新增 3 个 library 测试；总计 4 + 4 + 11 + 10 测试与 1 doctest。
+  - `cargo build -p fitbox-app`：通过。
+
 ---
 
-## 3. 当前唯一活动任务：进入 Milestone 0.4 · Library & Trust
+## 3. 当前唯一活动任务：继续 Milestone 0.4 · Library & Trust
 
 ### 3.1 完成状态
 
 - Milestone 0.3 工程实现与实机验收已完成，§7 验收项全部勾选，并已提交为 `fd62ab8`。
-- 提交后不停止：按用户要求继续推进 Milestone 0.4、Milestone 0.5；每个里程碑完成验证后单独 commit。
-- 当前未 push、未 release；用户未授权 push、GitHub Release、删除历史 React 项目。
-- 当前进程是否仍打开不影响仓库状态；如仍在，可继续用于人工检查最终界面。
+- M0.4 首片“本地活动库与搜索”已实现、验证并提交为 `14d804b`。
+- 所有者已要求每个 worker 完成并验证通过后自动 push；本轮已 push 到 `origin/main`。
+- 用户仍未授权 GitHub Release 或删除历史 React 项目；当前未 release。
 
 ### 3.2 关键语义决定（后续不要回退）
 
@@ -160,10 +178,10 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-1. 从 `docs/product/FITBOX_PRODUCT_PLAN.md` 的 Milestone 0.4 条目拆出可验收切片。
-2. 按切片实现并测试；每个切片验证后更新 HANDOFF。
-3. 全部 0.4 完成后单独 commit 里程碑，再进入 0.5。
-4. 未获单独授权前不 push、不创建 GitHub Release、不删除历史 React 代码。
+1. 将 `长期训练趋势` 拆成最小切片：周训练量、周次数、总距离/时长、功率峰值变化，先做 core 聚合与测试。
+2. 在 app 侧增加轻量趋势视图或卡片，保持与现有工作区一致。
+3. 每个切片验证后更新 HANDOFF、commit、push；全部 0.4 完成后进入 0.5。
+4. 未获单独授权前不创建 GitHub Release、不删除历史 React 代码。
 
 ---
 
@@ -380,5 +398,5 @@ cargo run -p fitbox-core --example make_smoke
 ## 10. 交接结论
 
 **已完成 Milestone 0.3**：通用通道、Session/Event/Lap 语义、HRV、区间、对比、PDC、洞察、地图、无 Key 瓦片、双语与全部实机验收均已完成，提交为 `fd62ab8`。
-**当前状态**：工作树干净，本地领先 `origin/main` 1 个提交；已解除“提交 M0.3”这个已完成目标造成的交接阻塞。
-**下一步**：进入 Milestone 0.4 · Library & Trust；每个里程碑验证后单独提交，完成后进入 Milestone 0.5 · Moat。
+**M0.4 首片**：本地活动库与搜索已实现、验证并提交为 `14d804b`，已 push。
+**下一步**：继续 Milestone 0.4 的长期训练趋势切片；每个验证后 commit + push，完成后进入 Milestone 0.5。
