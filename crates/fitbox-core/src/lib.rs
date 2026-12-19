@@ -23,6 +23,7 @@ pub mod parse;
 pub mod series;
 pub mod synth;
 pub mod tiles;
+pub mod trends;
 
 pub use channels::{ChannelDescriptor, ChannelRegistry, ChannelSource, DataHealth, HrvSummary};
 pub use compare::{
@@ -39,3 +40,4 @@ pub use model::{
     RawMessage, Record, Session, Sport,
 };
 pub use parse::{load_activity, parse_activity, ParseError};
+pub use trends::{weekly_trends, WeeklyTrend};

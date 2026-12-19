@@ -3290,6 +3290,58 @@ impl AppView {
     fn import_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let language = self.language;
+        let trends = fitbox_core::weekly_trends(&self.library_index.entries, 4);
+        let trend_card = (!trends.is_empty()).then(|| {
+            v_flex()
+                .w_full()
+                .gap_1()
+                .p_3()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().background.opacity(0.32))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_baseline()
+                        .justify_between()
+                        .child(div().text_xs().font_semibold().child(i18n::tr(
+                            language,
+                            "周趋势",
+                            "Weekly trend",
+                        )))
+                        .child(div().text_xs().text_color(muted).child(i18n::tr(
+                            language,
+                            "最近 4 周",
+                            "Last 4 weeks",
+                        ))),
+                )
+                .children(trends.iter().map(|trend| {
+                    let power = trend
+                        .max_power
+                        .map(|value| format!("{} W", format::integer(value)))
+                        .unwrap_or_else(|| "--".to_string());
+                    h_flex()
+                        .w_full()
+                        .items_baseline()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().text_xs().text_color(muted).child(trend.short_label()))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(div().text_xs().child(format!("{}×", trend.activity_count)))
+                                .child(
+                                    div().text_xs().child(format!(
+                                        "{} km",
+                                        format::distance_km(trend.distance_m)
+                                    )),
+                                )
+                                .child(div().text_xs().child(power)),
+                        )
+                        .into_any_element()
+                }))
+                .into_any_element()
+        });
         let current_card =
             self.current().map(|session| {
                 let sport = session
@@ -3557,6 +3609,7 @@ impl AppView {
                     ),
             )
             .when_some(current_card, |this, card| this.child(card))
+            .when_some(trend_card, |this, card| this.child(card))
             .child(h_flex().w_full().px_3().pb_2().pt_1().child(
                 if let Some(input) = self.search_input.as_ref() {
                     Input::new(input)

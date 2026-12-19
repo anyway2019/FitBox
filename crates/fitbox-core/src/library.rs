@@ -23,6 +23,18 @@ pub struct LibraryEntry {
     pub device_name: Option<String>,
     pub distance_m: f64,
     pub moving_time_s: f64,
+    #[serde(default)]
+    pub ascent_m: f64,
+    #[serde(default)]
+    pub avg_power: Option<f64>,
+    #[serde(default)]
+    pub max_power: Option<f64>,
+    #[serde(default)]
+    pub normalized_power: Option<f64>,
+    #[serde(default)]
+    pub tss: Option<f64>,
+    #[serde(default)]
+    pub calories: Option<f64>,
 }
 
 impl LibraryEntry {
@@ -149,6 +161,12 @@ pub fn upsert_activity(index: &mut LibraryIndex, path: &Path, activity: &Activit
         device_name: activity.device_name.clone(),
         distance_m: summary.distance,
         moving_time_s: summary.moving_time,
+        ascent_m: summary.ascent,
+        avg_power: summary.avg_power,
+        max_power: summary.max_power,
+        normalized_power: summary.normalized_power,
+        tss: summary.tss,
+        calories: summary.calories,
     };
     let key = path_key(path);
     index
@@ -187,6 +205,12 @@ mod tests {
             device_name: Some("Edge 840".to_string()),
             distance_m: 42_000.0,
             moving_time_s: 4_320.0,
+            ascent_m: 420.0,
+            avg_power: Some(210.0),
+            max_power: Some(760.0),
+            normalized_power: Some(235.0),
+            tss: Some(72.0),
+            calories: Some(890.0),
         };
 
         assert!(entry.matches("edge"));
@@ -226,6 +250,12 @@ mod tests {
                 device_name: Some("Forerunner".to_string()),
                 distance_m: 12_345.6,
                 moving_time_s: 2_100.0,
+                ascent_m: 234.0,
+                avg_power: Some(190.0),
+                max_power: Some(640.0),
+                normalized_power: Some(205.0),
+                tss: Some(54.0),
+                calories: Some(720.0),
             }],
         };
 
