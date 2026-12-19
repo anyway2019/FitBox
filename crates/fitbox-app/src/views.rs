@@ -3504,8 +3504,8 @@ impl AppView {
                 )
                 .child(div().text_xs().child(i18n::tr(
                     language,
-                    "JSON · CSV · GPX",
-                    "JSON · CSV · GPX",
+                    "JSON · CSV · GPX · 报告包",
+                    "JSON · CSV · GPX · Report package",
                 )))
                 .child(
                     div()

@@ -22,6 +22,7 @@ pub mod metrics;
 pub mod model;
 pub mod parse;
 pub mod presets;
+pub mod report;
 pub mod routes;
 pub mod series;
 pub mod synth;
@@ -46,6 +47,7 @@ pub use model::{
 };
 pub use parse::{load_activity, parse_activity, ParseError};
 pub use presets::{layout_presets, LayoutPreset, WorkspacePreset};
+pub use report::{write_report_package, ReportError, ReportPackage};
 pub use routes::{detect_climbs, repeated_routes, route_signature, Climb, RepeatedRoute};
 pub use trends::{weekly_trends, WeeklyTrend};
 pub use weather::{
