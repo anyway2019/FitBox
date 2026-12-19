@@ -63,7 +63,7 @@
 
 ---
 
-## 2. 最新状态快照（2026-12-19 · M0.4 第五片完成）
+## 2. 最新状态快照（2026-12-19 · M0.4 第六片完成）
 
 ### 2.1 工作树状态
 
@@ -73,6 +73,7 @@
 - M0.4 第三片代码提交：`08d9b34 feat: add climb and route grouping slice`，已 push。
 - M0.4 第四片代码提交：`48790dd feat: add weather and equipment context slice`，已 push。
 - M0.4 第五片代码提交：`e1a9da0 feat: add export and repair preview slice`，已 push。
+- M0.4 第六片代码提交：`0a42c7c feat: add report layout preset slice`，已 push。
 - 本工作块最后动作是更新 `HANDOFF.md` 并提交状态记录。
 - 最近一次实机进程：`target\debug\fitbox.exe`，PID `30168`，已加载 `smoke-multisport.fit`、`smoke-ride.fit`、`smoke-run.fit`。
 - M0.3 最终构建验证已完成；M0.4 首片已通过 `cargo check`、`cargo test`、`cargo build`。
@@ -222,6 +223,21 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
   - `cargo test -p fitbox-core`：通过，新增 3 个 export 测试；总计 13 + 4 + 11 + 10 测试与 1 doctest。
   - `cargo build -p fitbox-app`：通过。
 
+### 2.10 M0.4 第六片：报告布局预设
+
+- 范围：定义 Overview/Analyze/Compare/Report 四个预设，并在项目面板提供最小入口。
+- Core：
+  - 新增 `crates/fitbox-core/src/presets.rs`，提供 `WorkspacePreset` 和 `layout_presets()`。
+  - 每个预设带 `tab_index` 与可见面板清单；Report 当前映射到 Overview。
+- App：
+  - 项目面板新增 `布局预设` 卡，点击预设切到现有页签。
+- 验证：
+  - `cargo fmt --all`：通过。
+  - `git diff --check`：通过。
+  - `cargo check -p fitbox-app`：通过。
+  - `cargo test -p fitbox-core`：通过，新增 2 个 presets 测试；总计 15 + 4 + 11 + 10 测试与 1 doctest。
+  - `cargo build -p fitbox-app`：通过。
+
 ---
 
 ## 3. 当前唯一活动任务：继续 Milestone 0.4 · Library & Trust
@@ -234,6 +250,7 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - M0.4 第三片“爬坡估算和重复路线”已实现、验证并提交为 `08d9b34`。
 - M0.4 第四片“天气与装备上下文”已实现、验证并提交为 `48790dd`。
 - M0.4 第五片“修复另存和完整导出”已实现、验证并提交为 `e1a9da0`。
+- M0.4 第六片“报告布局预设”已实现、验证并提交为 `0a42c7c`。
 - 所有者已要求每个 worker 完成并验证通过后自动 push；本轮已 push 到 `origin/main`。
 - 用户仍未授权 GitHub Release 或删除历史 React 项目；当前未 release。
 
@@ -252,9 +269,9 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-1. 将 `报告布局预设` 拆成最小切片：定义 Overview/Analyze/Compare/Report 预设并让 UI 显示当前预设。
-2. 先做 core 预设模型与测试，再在 app 侧加最小预设选择或状态提示。
-3. 每个切片验证后更新 HANDOFF、commit、push；全部 0.4 完成后进入 0.5。
+1. 进入 Milestone 0.5 · Moat：先做“可分享本地报告包”的最小切片。
+2. 报告包只生成只读本地文件夹或 JSON 包，不自动上传、不发网络链接。
+3. 每个切片验证后更新 HANDOFF、commit、push；全部 0.5 完成后报告项目全部完成。
 4. 未获单独授权前不创建 GitHub Release、不删除历史 React 代码。
 
 ---
@@ -477,4 +494,5 @@ cargo run -p fitbox-core --example make_smoke
 **M0.4 第三片**：爬坡估算和重复路线已实现、验证并提交为 `08d9b34`，已 push。
 **M0.4 第四片**：天气与装备上下文已实现、验证并提交为 `48790dd`，已 push。
 **M0.4 第五片**：修复另存和完整导出已实现、验证并提交为 `e1a9da0`，已 push。
-**下一步**：继续 Milestone 0.4 的报告布局预设切片；每个验证后 commit + push，完成后进入 Milestone 0.5。
+**M0.4 第六片**：报告布局预设已实现、验证并提交为 `0a42c7c`，已 push。
+**下一步**：进入 Milestone 0.5 的可分享本地报告包切片；每个验证后 commit + push，完成后继续剩余 M0.5 项。
