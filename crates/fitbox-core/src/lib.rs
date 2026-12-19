@@ -13,6 +13,7 @@
 
 pub mod channels;
 pub mod compare;
+pub mod export;
 pub mod format;
 pub mod geo;
 pub mod intervals;
@@ -32,6 +33,7 @@ pub use compare::{
     align_channel, compare_metrics, largest_divergence, AlignedComparison, AlignedPoint, Alignment,
     CompareChannel, Divergence, MetricDelta,
 };
+pub use export::{export_csv, export_gpx, export_json, repair_preview, ExportError, RepairPreview};
 pub use intervals::{apply_edits, detect_intervals, Interval, IntervalEdit, IntervalSource};
 pub use library::{
     default_library_path, equipment_usage, load_library, save_library, upsert_activity,

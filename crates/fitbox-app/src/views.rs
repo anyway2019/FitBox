@@ -3465,6 +3465,48 @@ impl AppView {
                     .into_any_element(),
             )
         };
+        let export_card = self.current().map(|session| {
+            let preview = fitbox_core::repair_preview(&session.activity);
+            v_flex()
+                .w_full()
+                .gap_1()
+                .p_3()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().background.opacity(0.16))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_baseline()
+                        .justify_between()
+                        .child(div().text_xs().font_semibold().child(i18n::tr(
+                            language,
+                            "导出 / 修复",
+                            "Export / repair",
+                        )))
+                        .child(div().text_xs().text_color(muted).child(i18n::tr(
+                            language,
+                            "原文件只读",
+                            "Source is read-only",
+                        ))),
+                )
+                .child(div().text_xs().child(i18n::tr(
+                    language,
+                    "JSON · CSV · GPX",
+                    "JSON · CSV · GPX",
+                )))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(if preview.issues.is_empty() {
+                            i18n::tr(language, "未发现待修复问题", "No repair issues found")
+                        } else {
+                            i18n::tr(language, "修复预览可用", "Repair preview available")
+                        }),
+                )
+                .into_any_element()
+        });
         let current_card =
             self.current().map(|session| {
                 let sport = session
@@ -3735,6 +3777,7 @@ impl AppView {
             .when_some(trend_card, |this, card| this.child(card))
             .when_some(route_card, |this, card| this.child(card))
             .when_some(context_card, |this, card| this.child(card))
+            .when_some(export_card, |this, card| this.child(card))
             .child(h_flex().w_full().px_3().pb_2().pt_1().child(
                 if let Some(input) = self.search_input.as_ref() {
                     Input::new(input)
