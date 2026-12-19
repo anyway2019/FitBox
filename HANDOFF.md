@@ -63,13 +63,14 @@
 
 ---
 
-## 2. 最新状态快照（2026-12-19 · M0.4 第二片完成）
+## 2. 最新状态快照（2026-12-19 · M0.4 第三片完成）
 
 ### 2.1 工作树状态
 
 - M0.4 首片代码提交：`14d804b feat: add local activity library and search`
 - Milestone 0.3 已提交；交接修复提交为 `4077f67`；M0.4 首片提交为 `14d804b`，均已 push 到 `origin/main`。
 - M0.4 第二片代码提交：`a52074d feat: add weekly training trend slice`，已 push。
+- M0.4 第三片代码提交：`08d9b34 feat: add climb and route grouping slice`，已 push。
 - 本工作块最后动作是更新 `HANDOFF.md` 并提交状态记录。
 - 最近一次实机进程：`target\debug\fitbox.exe`，PID `30168`，已加载 `smoke-multisport.fit`、`smoke-ride.fit`、`smoke-run.fit`。
 - M0.3 最终构建验证已完成；M0.4 首片已通过 `cargo check`、`cargo test`、`cargo build`。
@@ -170,6 +171,23 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
   - `cargo test -p fitbox-core`：通过，新增 2 个 trends 测试；总计 6 + 4 + 11 + 10 测试与 1 doctest。
   - `cargo build -p fitbox-app`：通过。
 
+### 2.7 M0.4 第三片：爬坡估算和重复路线
+
+- 范围：只做本地轨迹爬坡检测、路线签名、重复路线分组，不接入外部路线服务。
+- Core：
+  - 新增 `crates/fitbox-core/src/routes.rs`，提供 `detect_climbs()`、`route_signature()`、`repeated_routes()`。
+  - 爬坡结果包含长度、爬升、平均/最大坡度、VAM、起止 record 索引。
+  - 路线签名使用 5x5 GPS occupancy grid；只保存在本地库，不上传文件。
+  - `LibraryEntry` 新增 `route_signature` 字段，带 `serde(default)`，兼容旧 `library.json`。
+- App：
+  - 项目面板新增 `爬坡 / 路线` 轻量卡，显示当前活动前 3 条爬坡和本地库重复路线组数。
+- 验证：
+  - `cargo fmt --all`：通过。
+  - `git diff --check`：通过。
+  - `cargo check -p fitbox-app`：通过。
+  - `cargo test -p fitbox-core`：通过，新增 2 个 routes 测试；总计 8 + 4 + 11 + 10 测试与 1 doctest。
+  - `cargo build -p fitbox-app`：通过。
+
 ---
 
 ## 3. 当前唯一活动任务：继续 Milestone 0.4 · Library & Trust
@@ -179,6 +197,7 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - Milestone 0.3 工程实现与实机验收已完成，§7 验收项全部勾选，并已提交为 `fd62ab8`。
 - M0.4 首片“本地活动库与搜索”已实现、验证并提交为 `14d804b`。
 - M0.4 第二片“长期训练趋势”已实现、验证并提交为 `a52074d`。
+- M0.4 第三片“爬坡估算和重复路线”已实现、验证并提交为 `08d9b34`。
 - 所有者已要求每个 worker 完成并验证通过后自动 push；本轮已 push 到 `origin/main`。
 - 用户仍未授权 GitHub Release 或删除历史 React 项目；当前未 release。
 
@@ -197,8 +216,8 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-1. 将 `爬坡估算和重复路线` 拆成最小切片：基于轨迹海拔识别爬坡、计算长度/坡度/VAM，并在路线重复时用简单签名分组。
-2. 先做 core 聚合与测试，再在 app 侧用最小卡片或表格展示结果。
+1. 将 `天气与装备上下文` 拆成最小切片：装备字段从 FIT/本地库展示，天气只做可选无 Key 历史天气接口占位并明确可降级。
+2. 先做 core 数据模型/测试，再在 app 侧用最小卡片展示。
 3. 每个切片验证后更新 HANDOFF、commit、push；全部 0.4 完成后进入 0.5。
 4. 未获单独授权前不创建 GitHub Release、不删除历史 React 代码。
 
@@ -419,4 +438,5 @@ cargo run -p fitbox-core --example make_smoke
 **已完成 Milestone 0.3**：通用通道、Session/Event/Lap 语义、HRV、区间、对比、PDC、洞察、地图、无 Key 瓦片、双语与全部实机验收均已完成，提交为 `fd62ab8`。
 **M0.4 首片**：本地活动库与搜索已实现、验证并提交为 `14d804b`，已 push。
 **M0.4 第二片**：长期训练趋势已实现、验证并提交为 `a52074d`，已 push。
-**下一步**：继续 Milestone 0.4 的爬坡估算和重复路线切片；每个验证后 commit + push，完成后进入 Milestone 0.5。
+**M0.4 第三片**：爬坡估算和重复路线已实现、验证并提交为 `08d9b34`，已 push。
+**下一步**：继续 Milestone 0.4 的天气与装备上下文切片；每个验证后 commit + push，完成后进入 Milestone 0.5。
