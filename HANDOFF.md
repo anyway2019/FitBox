@@ -63,12 +63,13 @@
 
 ---
 
-## 2. 最新状态快照（2026-12-19 · M0.4 首片完成）
+## 2. 最新状态快照（2026-12-19 · M0.4 第二片完成）
 
 ### 2.1 工作树状态
 
 - M0.4 首片代码提交：`14d804b feat: add local activity library and search`
 - Milestone 0.3 已提交；交接修复提交为 `4077f67`；M0.4 首片提交为 `14d804b`，均已 push 到 `origin/main`。
+- M0.4 第二片代码提交：`a52074d feat: add weekly training trend slice`，已 push。
 - 本工作块最后动作是更新 `HANDOFF.md` 并提交状态记录。
 - 最近一次实机进程：`target\debug\fitbox.exe`，PID `30168`，已加载 `smoke-multisport.fit`、`smoke-ride.fit`、`smoke-run.fit`。
 - M0.3 最终构建验证已完成；M0.4 首片已通过 `cargo check`、`cargo test`、`cargo build`。
@@ -152,6 +153,23 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
   - `cargo test -p fitbox-core`：通过，新增 3 个 library 测试；总计 4 + 4 + 11 + 10 测试与 1 doctest。
   - `cargo build -p fitbox-app`：通过。
 
+### 2.6 M0.4 第二片：长期训练趋势
+
+- 范围：只做“周训练量、周次数、总距离/时长、最大功率峰值”的最小趋势切片。
+- Core：
+  - 新增 `crates/fitbox-core/src/trends.rs`，按周一开始的周桶聚合 `LibraryEntry`。
+  - `WeeklyTrend` 提供 `week_start`、`week_end`、次数、距离、移动时间、爬升、热量、TSS、平均功率、最大功率。
+  - `LibraryEntry` 扩展爬升、平均/最大/标准化功率、TSS、热量字段；新字段带 `serde(default)`，兼容旧 `library.json`。
+- App：
+  - 项目面板在搜索框上方新增 `周趋势 / Weekly trend` 轻量卡片，显示最近 4 周。
+  - 每行显示周期、次数、距离和最大功率；无功率时显示 `--`。
+- 验证：
+  - `cargo fmt --all`：通过。
+  - `git diff --check`：通过。
+  - `cargo check -p fitbox-app`：通过。
+  - `cargo test -p fitbox-core`：通过，新增 2 个 trends 测试；总计 6 + 4 + 11 + 10 测试与 1 doctest。
+  - `cargo build -p fitbox-app`：通过。
+
 ---
 
 ## 3. 当前唯一活动任务：继续 Milestone 0.4 · Library & Trust
@@ -160,6 +178,7 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 - Milestone 0.3 工程实现与实机验收已完成，§7 验收项全部勾选，并已提交为 `fd62ab8`。
 - M0.4 首片“本地活动库与搜索”已实现、验证并提交为 `14d804b`。
+- M0.4 第二片“长期训练趋势”已实现、验证并提交为 `a52074d`。
 - 所有者已要求每个 worker 完成并验证通过后自动 push；本轮已 push 到 `origin/main`。
 - 用户仍未授权 GitHub Release 或删除历史 React 项目；当前未 release。
 
@@ -178,8 +197,8 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-1. 将 `长期训练趋势` 拆成最小切片：周训练量、周次数、总距离/时长、功率峰值变化，先做 core 聚合与测试。
-2. 在 app 侧增加轻量趋势视图或卡片，保持与现有工作区一致。
+1. 将 `爬坡估算和重复路线` 拆成最小切片：基于轨迹海拔识别爬坡、计算长度/坡度/VAM，并在路线重复时用简单签名分组。
+2. 先做 core 聚合与测试，再在 app 侧用最小卡片或表格展示结果。
 3. 每个切片验证后更新 HANDOFF、commit、push；全部 0.4 完成后进入 0.5。
 4. 未获单独授权前不创建 GitHub Release、不删除历史 React 代码。
 
@@ -399,4 +418,5 @@ cargo run -p fitbox-core --example make_smoke
 
 **已完成 Milestone 0.3**：通用通道、Session/Event/Lap 语义、HRV、区间、对比、PDC、洞察、地图、无 Key 瓦片、双语与全部实机验收均已完成，提交为 `fd62ab8`。
 **M0.4 首片**：本地活动库与搜索已实现、验证并提交为 `14d804b`，已 push。
-**下一步**：继续 Milestone 0.4 的长期训练趋势切片；每个验证后 commit + push，完成后进入 Milestone 0.5。
+**M0.4 第二片**：长期训练趋势已实现、验证并提交为 `a52074d`，已 push。
+**下一步**：继续 Milestone 0.4 的爬坡估算和重复路线切片；每个验证后 commit + push，完成后进入 Milestone 0.5。
