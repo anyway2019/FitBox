@@ -3404,6 +3404,67 @@ impl AppView {
                     .into_any_element(),
             )
         };
+        let equipment = fitbox_core::equipment_usage(&self.library_index.entries);
+        let weather_ready = self.current().is_some_and(|session| {
+            session.activity.has_gps() && session.activity.start_time.is_some()
+        });
+        let context_card = if equipment.is_empty() && !weather_ready {
+            None
+        } else {
+            Some(
+                v_flex()
+                    .w_full()
+                    .gap_1()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background.opacity(0.2))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_baseline()
+                            .justify_between()
+                            .child(div().text_xs().font_semibold().child(i18n::tr(
+                                language,
+                                "天气 / 装备",
+                                "Weather / gear",
+                            )))
+                            .child(div().text_xs().text_color(muted).child(i18n::tr(
+                                language,
+                                "可选上下文",
+                                "Optional context",
+                            ))),
+                    )
+                    .children(equipment.iter().take(3).map(|usage| {
+                        h_flex()
+                            .w_full()
+                            .items_baseline()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().text_xs().truncate().child(usage.name.clone()))
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        div().text_xs().child(format!("{}×", usage.activity_count)),
+                                    )
+                                    .child(div().text_xs().child(format!(
+                                        "{} km",
+                                        format::distance_km(usage.distance_m)
+                                    ))),
+                            )
+                            .into_any_element()
+                    }))
+                    .when(weather_ready, |this| {
+                        this.child(div().text_xs().text_color(muted).child(i18n::tr(
+                            language,
+                            "天气源：Open-Meteo 无 Key",
+                            "Weather source: keyless Open-Meteo",
+                        )))
+                    })
+                    .into_any_element(),
+            )
+        };
         let current_card =
             self.current().map(|session| {
                 let sport = session
@@ -3673,6 +3734,7 @@ impl AppView {
             .when_some(current_card, |this, card| this.child(card))
             .when_some(trend_card, |this, card| this.child(card))
             .when_some(route_card, |this, card| this.child(card))
+            .when_some(context_card, |this, card| this.child(card))
             .child(h_flex().w_full().px_3().pb_2().pt_1().child(
                 if let Some(input) = self.search_input.as_ref() {
                     Input::new(input)

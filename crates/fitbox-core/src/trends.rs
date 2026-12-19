@@ -147,6 +147,7 @@ mod tests {
             tss: Some(50.0),
             calories: Some(500.0),
             route_signature: Some("test-route".to_string()),
+            equipment_name: Some("Edge".to_string()),
         }
     }
 

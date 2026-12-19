@@ -25,6 +25,7 @@ pub mod series;
 pub mod synth;
 pub mod tiles;
 pub mod trends;
+pub mod weather;
 
 pub use channels::{ChannelDescriptor, ChannelRegistry, ChannelSource, DataHealth, HrvSummary};
 pub use compare::{
@@ -33,8 +34,8 @@ pub use compare::{
 };
 pub use intervals::{apply_edits, detect_intervals, Interval, IntervalEdit, IntervalSource};
 pub use library::{
-    default_library_path, load_library, save_library, upsert_activity, LibraryEntry, LibraryError,
-    LibraryIndex,
+    default_library_path, equipment_usage, load_library, save_library, upsert_activity,
+    EquipmentUsage, LibraryEntry, LibraryError, LibraryIndex,
 };
 pub use model::{
     Activity, ActivityEvent, DeveloperFieldInfo, DeveloperSample, HrvSample, Lap, LapStats,
@@ -43,3 +44,6 @@ pub use model::{
 pub use parse::{load_activity, parse_activity, ParseError};
 pub use routes::{detect_climbs, repeated_routes, route_signature, Climb, RepeatedRoute};
 pub use trends::{weekly_trends, WeeklyTrend};
+pub use weather::{
+    fetch_weather, parse_open_meteo_response, WeatherError, WeatherPoint, WeatherQuery,
+};

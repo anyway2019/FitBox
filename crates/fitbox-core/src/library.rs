@@ -37,6 +37,8 @@ pub struct LibraryEntry {
     pub calories: Option<f64>,
     #[serde(default)]
     pub route_signature: Option<String>,
+    #[serde(default)]
+    pub equipment_name: Option<String>,
 }
 
 impl LibraryEntry {
@@ -152,6 +154,44 @@ pub fn save_library(index: &LibraryIndex, path: &Path) -> Result<(), LibraryErro
     })
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct EquipmentUsage {
+    pub name: String,
+    pub activity_count: usize,
+    pub distance_m: f64,
+    pub moving_time_s: f64,
+    pub ascent_m: f64,
+}
+
+pub fn equipment_usage(entries: &[LibraryEntry]) -> Vec<EquipmentUsage> {
+    let mut groups: Vec<EquipmentUsage> = Vec::new();
+    for entry in entries {
+        let Some(name) = entry
+            .equipment_name
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+        else {
+            continue;
+        };
+        if let Some(usage) = groups.iter_mut().find(|usage| usage.name == name) {
+            usage.activity_count += 1;
+            usage.distance_m += entry.distance_m.max(0.0);
+            usage.moving_time_s += entry.moving_time_s.max(0.0);
+            usage.ascent_m += entry.ascent_m.max(0.0);
+        } else {
+            groups.push(EquipmentUsage {
+                name,
+                activity_count: 1,
+                distance_m: entry.distance_m.max(0.0),
+                moving_time_s: entry.moving_time_s.max(0.0),
+                ascent_m: entry.ascent_m.max(0.0),
+            });
+        }
+    }
+    groups.sort_by(|a, b| b.distance_m.total_cmp(&a.distance_m));
+    groups
+}
+
 pub fn upsert_activity(index: &mut LibraryIndex, path: &Path, activity: &Activity) {
     let athlete = Athlete::from_activity(activity);
     let summary = metrics::summarize(activity, &athlete);
@@ -170,6 +210,7 @@ pub fn upsert_activity(index: &mut LibraryIndex, path: &Path, activity: &Activit
         tss: summary.tss,
         calories: summary.calories,
         route_signature: crate::routes::route_signature(&activity.records),
+        equipment_name: activity.device_name.clone(),
     };
     let key = path_key(path);
     index
@@ -215,6 +256,7 @@ mod tests {
             tss: Some(72.0),
             calories: Some(890.0),
             route_signature: Some("route-a".to_string()),
+            equipment_name: Some("Edge 840".to_string()),
         };
 
         assert!(entry.matches("edge"));
@@ -261,6 +303,7 @@ mod tests {
                 tss: Some(54.0),
                 calories: Some(720.0),
                 route_signature: Some("route-b".to_string()),
+                equipment_name: Some("Forerunner".to_string()),
             }],
         };
 
