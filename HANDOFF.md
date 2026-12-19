@@ -63,7 +63,7 @@
 
 ---
 
-## 2. 最新状态快照（2026-12-19 · M0.4 第三片完成）
+## 2. 最新状态快照（2026-12-19 · M0.4 第四片完成）
 
 ### 2.1 工作树状态
 
@@ -71,6 +71,7 @@
 - Milestone 0.3 已提交；交接修复提交为 `4077f67`；M0.4 首片提交为 `14d804b`，均已 push 到 `origin/main`。
 - M0.4 第二片代码提交：`a52074d feat: add weekly training trend slice`，已 push。
 - M0.4 第三片代码提交：`08d9b34 feat: add climb and route grouping slice`，已 push。
+- M0.4 第四片代码提交：`48790dd feat: add weather and equipment context slice`，已 push。
 - 本工作块最后动作是更新 `HANDOFF.md` 并提交状态记录。
 - 最近一次实机进程：`target\debug\fitbox.exe`，PID `30168`，已加载 `smoke-multisport.fit`、`smoke-ride.fit`、`smoke-run.fit`。
 - M0.3 最终构建验证已完成；M0.4 首片已通过 `cargo check`、`cargo test`、`cargo build`。
@@ -188,6 +189,22 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
   - `cargo test -p fitbox-core`：通过，新增 2 个 routes 测试；总计 8 + 4 + 11 + 10 测试与 1 doctest。
   - `cargo build -p fitbox-app`：通过。
 
+### 2.8 M0.4 第四片：天气与装备上下文
+
+- 范围：天气只做无 Key 历史天气接口占位与解析，不自动联网；装备先展示本地库可扩展上下文，不伪造未知装备。
+- Core：
+  - 新增 `crates/fitbox-core/src/weather.rs`，提供 Open-Meteo archive URL、JSON 解析和 `fetch_weather()`。
+  - 天气结果包含时间、温度、降水、风速、天气代码；网络失败可明确返回 `WeatherError`。
+  - `LibraryEntry` 新增 `equipment_name`，用设备名作为初始上下文；`equipment_usage()` 按名称聚合次数、距离、时间、爬升。
+- App：
+  - 项目面板新增 `天气 / 装备` 轻量卡，显示设备/装备聚合和可选无 Key 天气源提示。
+- 验证：
+  - `cargo fmt --all`：通过。
+  - `git diff --check`：通过。
+  - `cargo check -p fitbox-app`：通过。
+  - `cargo test -p fitbox-core`：通过，新增 2 个 weather 测试；总计 10 + 4 + 11 + 10 测试与 1 doctest。
+  - `cargo build -p fitbox-app`：通过。
+
 ---
 
 ## 3. 当前唯一活动任务：继续 Milestone 0.4 · Library & Trust
@@ -198,6 +215,7 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - M0.4 首片“本地活动库与搜索”已实现、验证并提交为 `14d804b`。
 - M0.4 第二片“长期训练趋势”已实现、验证并提交为 `a52074d`。
 - M0.4 第三片“爬坡估算和重复路线”已实现、验证并提交为 `08d9b34`。
+- M0.4 第四片“天气与装备上下文”已实现、验证并提交为 `48790dd`。
 - 所有者已要求每个 worker 完成并验证通过后自动 push；本轮已 push 到 `origin/main`。
 - 用户仍未授权 GitHub Release 或删除历史 React 项目；当前未 release。
 
@@ -216,8 +234,8 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-1. 将 `天气与装备上下文` 拆成最小切片：装备字段从 FIT/本地库展示，天气只做可选无 Key 历史天气接口占位并明确可降级。
-2. 先做 core 数据模型/测试，再在 app 侧用最小卡片展示。
+1. 将 `修复另存和完整导出` 拆成最小切片：提供原文件只读、导出 JSON/CSV/GPX 摘要与修复预览占位。
+2. 先做 core 导出器与测试，再在 app 侧加最小导出入口或按钮。
 3. 每个切片验证后更新 HANDOFF、commit、push；全部 0.4 完成后进入 0.5。
 4. 未获单独授权前不创建 GitHub Release、不删除历史 React 代码。
 
@@ -439,4 +457,5 @@ cargo run -p fitbox-core --example make_smoke
 **M0.4 首片**：本地活动库与搜索已实现、验证并提交为 `14d804b`，已 push。
 **M0.4 第二片**：长期训练趋势已实现、验证并提交为 `a52074d`，已 push。
 **M0.4 第三片**：爬坡估算和重复路线已实现、验证并提交为 `08d9b34`，已 push。
-**下一步**：继续 Milestone 0.4 的天气与装备上下文切片；每个验证后 commit + push，完成后进入 Milestone 0.5。
+**M0.4 第四片**：天气与装备上下文已实现、验证并提交为 `48790dd`，已 push。
+**下一步**：继续 Milestone 0.4 的修复另存和完整导出切片；每个验证后 commit + push，完成后进入 Milestone 0.5。
