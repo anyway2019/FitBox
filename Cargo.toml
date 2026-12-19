@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/fitbox-core", "crates/fitbox-app"]
+members = ["crates/fitbox-core", "crates/fitbox-app", "crates/fitbox-cli"]
 
 [workspace.package]
 version = "0.1.2"

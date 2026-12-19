@@ -1686,6 +1686,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fitbox-cli"
+version = "0.1.2"
+dependencies = [
+ "fitbox-core",
+]
+
+[[package]]
 name = "fitbox-core"
 version = "0.1.2"
 dependencies = [

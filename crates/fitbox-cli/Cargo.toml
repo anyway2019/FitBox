@@ -1,0 +1,14 @@
+[package]
+name = "fitbox-cli"
+description = "Batch FIT analysis and export CLI for FitBox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "fitbox-cli"
+path = "src/main.rs"
+
+[dependencies]
+fitbox-core = { path = "../fitbox-core" }

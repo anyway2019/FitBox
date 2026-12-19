@@ -3613,6 +3613,24 @@ impl AppView {
                 format!("{derived_count} built-in derived fields")
             }))
             .into_any_element();
+        let cli_card = v_flex()
+            .w_full()
+            .gap_1()
+            .p_3()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background.opacity(0.08))
+            .child(div().text_xs().font_semibold().child(i18n::tr(
+                language,
+                "CLI 批处理",
+                "CLI batch processing",
+            )))
+            .child(div().text_xs().text_color(muted).child(i18n::tr(
+                language,
+                "fitbox-cli 支持多文件汇总与导出",
+                "fitbox-cli supports multi-file summary and export",
+            )))
+            .into_any_element();
         let current_card =
             self.current().map(|session| {
                 let sport = session
@@ -3886,6 +3904,7 @@ impl AppView {
             .when_some(export_card, |this, card| this.child(card))
             .child(preset_card)
             .child(derived_card)
+            .child(cli_card)
             .child(h_flex().w_full().px_3().pb_2().pt_1().child(
                 if let Some(input) = self.search_input.as_ref() {
                     Input::new(input)
