@@ -3342,6 +3342,68 @@ impl AppView {
                 }))
                 .into_any_element()
         });
+        let climbs = self
+            .current()
+            .map(|session| fitbox_core::detect_climbs(&session.activity.records, 400.0, 20.0))
+            .unwrap_or_default();
+        let repeats = fitbox_core::repeated_routes(&self.library_index.entries);
+        let route_card = if climbs.is_empty() && repeats.is_empty() {
+            None
+        } else {
+            Some(
+                v_flex()
+                    .w_full()
+                    .gap_1()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background.opacity(0.24))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_baseline()
+                            .justify_between()
+                            .child(div().text_xs().font_semibold().child(i18n::tr(
+                                language,
+                                "爬坡 / 路线",
+                                "Climbs / routes",
+                            )))
+                            .child(div().text_xs().text_color(muted).child(i18n::tr(
+                                language,
+                                "本地估算",
+                                "Local estimate",
+                            ))),
+                    )
+                    .children(climbs.iter().take(3).map(|climb| {
+                        h_flex()
+                            .w_full()
+                            .items_baseline()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().text_xs().child(format!(
+                                "{} · {:.1}%",
+                                format::distance(climb.length_m),
+                                climb.avg_grade_percent
+                            )))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(format!("{} VAM", format::integer(climb.vam_m_per_h))),
+                            )
+                            .into_any_element()
+                    }))
+                    .when(!repeats.is_empty(), |this| {
+                        let label = if language == Language::Chinese {
+                            format!("重复路线 {} 组", repeats.len())
+                        } else {
+                            format!("{} repeated routes", repeats.len())
+                        };
+                        this.child(div().text_xs().text_color(muted).child(label))
+                    })
+                    .into_any_element(),
+            )
+        };
         let current_card =
             self.current().map(|session| {
                 let sport = session
@@ -3610,6 +3672,7 @@ impl AppView {
             )
             .when_some(current_card, |this, card| this.child(card))
             .when_some(trend_card, |this, card| this.child(card))
+            .when_some(route_card, |this, card| this.child(card))
             .child(h_flex().w_full().px_3().pb_2().pt_1().child(
                 if let Some(input) = self.search_input.as_ref() {
                     Input::new(input)

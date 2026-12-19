@@ -35,6 +35,8 @@ pub struct LibraryEntry {
     pub tss: Option<f64>,
     #[serde(default)]
     pub calories: Option<f64>,
+    #[serde(default)]
+    pub route_signature: Option<String>,
 }
 
 impl LibraryEntry {
@@ -167,6 +169,7 @@ pub fn upsert_activity(index: &mut LibraryIndex, path: &Path, activity: &Activit
         normalized_power: summary.normalized_power,
         tss: summary.tss,
         calories: summary.calories,
+        route_signature: crate::routes::route_signature(&activity.records),
     };
     let key = path_key(path);
     index
@@ -211,6 +214,7 @@ mod tests {
             normalized_power: Some(235.0),
             tss: Some(72.0),
             calories: Some(890.0),
+            route_signature: Some("route-a".to_string()),
         };
 
         assert!(entry.matches("edge"));
@@ -256,6 +260,7 @@ mod tests {
                 normalized_power: Some(205.0),
                 tss: Some(54.0),
                 calories: Some(720.0),
+                route_signature: Some("route-b".to_string()),
             }],
         };
 

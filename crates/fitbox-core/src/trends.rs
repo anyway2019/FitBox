@@ -146,6 +146,7 @@ mod tests {
             normalized_power: Some(190.0),
             tss: Some(50.0),
             calories: Some(500.0),
+            route_signature: Some("test-route".to_string()),
         }
     }
 

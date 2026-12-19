@@ -20,6 +20,7 @@ pub mod library;
 pub mod metrics;
 pub mod model;
 pub mod parse;
+pub mod routes;
 pub mod series;
 pub mod synth;
 pub mod tiles;
@@ -40,4 +41,5 @@ pub use model::{
     RawMessage, Record, Session, Sport,
 };
 pub use parse::{load_activity, parse_activity, ParseError};
+pub use routes::{detect_climbs, repeated_routes, route_signature, Climb, RepeatedRoute};
 pub use trends::{weekly_trends, WeeklyTrend};
