@@ -46,7 +46,7 @@
 - 用户首轮工程指令：**“直接进入工程实现吧”**；随后要求继续并完成 P0。
 - 最新授权：**“commit一版本然后继续推进下去，每一个里程都commit一次然后到最后”**。
 - 执行方式：先提交已验证的 Milestone 0.3；再按产品路线图依次完成 Milestone 0.4 与 0.5，每个可验收里程碑提交一次。
-- 用户仍**未授权** `git push`、创建 GitHub Release 或删除历史 React 项目；这些必须等用户再次明确要求。
+- 用户已于 2026-12-20 明确授权 `git push` 与创建 GitHub Release（v0.1.3 已发布，见 §2.17）；**删除历史 React 项目仍未授权**。
 
 ### 1.4 本轮完成定义（DoD）
 
@@ -342,6 +342,23 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
     - 收起态：面板底部停在「文件列表」边界，下方 readout 提示条、洞察卡（区间 / HR / 质量）与时间轴分析完整可见，无叠字、无压盖。
     - 展开态：点击「状态与功能」后周趋势、爬坡/路线卡片正常显示，面板仍在自己列内，下方分析区不被遮挡。
     - 可访问性树中 `#project-status-toggle` 暴露为 `按钮 状态与功能卡片`，可被辅助技术命中。
+### 2.17 发布 v0.1.3（GitHub Release）
+
+- **触发**：用户于 2026-12-20 明确授权「push 一版并推送一版 release」，这正是 §1.3 里一直挂着的待授权项。
+- **版本**：工作区版本从 `0.1.2` 升到 `0.1.3`（根 `Cargo.toml` 的 `[workspace.package] version`，`fitbox-core` / `fitbox-app` / `fitbox-cli` 全部继承），提交 `e22e9e1 chore: release v0.1.3`，`Cargo.lock` 同步更新。
+- **标签**：`v0.1.3`（annotated），指向 `e22e9e1`，已推送；工作树与 `origin/main` 一致（0 ahead / 0 behind）。
+- **CHANGELOG**：新增 `## [0.1.3] - 2026-12-20` 条目，覆盖 M0.3 / M0.4 / M0.5 全部能力与本次面板修复，提交 `46ed912 docs: add v0.1.3 changelog entry`。
+- **CI**：`.github/workflows/release.yml` 由 `v*` tag 触发，四个 job（windows / macos / linux / release）。
+  - 本次运行 `50601381350`：windows ✅、linux ✅、release ✅；macos 按 `continue-on-error` 设计被取消，不阻塞发布。
+  - 产物：`FitBox-0.1.3-windows-x86_64-setup.exe`（NSIS 安装包）、`FitBox-0.1.3-windows-x86_64-portable.zip`、`FitBox-0.1.3-linux-x86_64.tar.gz`、`FitBox_0.1.3_amd64.deb`。
+  - Release 地址：<https://github.com/anyway2019/FitBox/releases/tag/v0.1.3>
+- **已知偏差**：release job 用 `body_path: CHANGELOG.md`，读的是**标签提交**里的 CHANGELOG，所以首次发布的正文缺少 v0.1.3 条目；已用 `gh release edit v0.1.3 --notes-file CHANGELOG.md` 覆盖为含 v0.1.3 的完整正文。
+  - 下次发版顺序：**先提交 CHANGELOG，再打 tag**，否则正文会缺一条。
+- **本地产物验证**（PowerShell 加载 `. .\scripts\vsenv.ps1` 后执行）：
+  - `cargo build --release -p fitbox-app -p fitbox-cli`：通过。
+  - `target\release\fitbox.exe` 启动正常：窗口标题 `FitBox`、常驻内存 93 MB、响应正常。
+  - `target\release\fitbox-cli.exe target\fitbox-smoke\smoke-ride.fit --format summary`：输出 `cycling 27.14 km 59:59 188 m`。
+- **仍未授权**：删除历史 React 项目。
 ---
 
 ## 3. 当前唯一活动任务：项目全部完成
@@ -363,6 +380,7 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - 当前 HANDOFF 已无下一阶段；M0.4 与 M0.5 的全部最小切片均完成并 push。
 - 所有者已要求每个 worker 完成并验证通过后自动 push；本轮已 push 到 `origin/main`。
 - 项目面板溢出重叠修复已提交为 `feaac20 fix: keep project panel content inside its column`（M0.4 布局回归，详见 §2.16）。
+- GitHub Release **v0.1.3** 已发布：tag `v0.1.3` → `e22e9e1`，CI 产出 Windows 安装包/便携包与 Linux deb/tar.gz，见 §2.17。
 - 用户仍未授权 GitHub Release 或删除历史 React 项目；当前未 release。
 
 ### 3.2 关键语义决定（后续不要回退）
@@ -623,4 +641,5 @@ cargo run -p fitbox-core --example make_smoke
 **M0.5 第四片**：可选云平台导入连接已实现、验证并提交为 `17be9bb`，已 push。
 **M0.5 第五片**：训练结构回顾与区间模板已实现、验证并提交为 `e033815`，已 push。
 **项目面板溢出重叠修复**：`feaac20`，归属 M0.4 布局回归，M0.5 加剧；修复内容与验证见 §2.16。
+**发布 v0.1.3**：已推送 tag 并由 CI 发布 GitHub Release（含 Windows 安装包与便携包、Linux deb 与 tar.gz），见 §2.17。
 **下一步**：项目按 HANDOFF 当前范围全部完成。
