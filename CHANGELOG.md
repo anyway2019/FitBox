@@ -2,6 +2,39 @@
 
 All notable changes to FitBox are documented here.
 
+## [0.1.3] - 2026-12-20
+
+### Added
+
+- Universal channel registry that merges native and developer fields with stable sorting and per-field provenance.
+- Multi-session and event semantics: sessions scope every metric, chart, map, lap list and event marker.
+- Dedicated HRV track that keeps RR intervals separate from per-second records and reports SDNN and RMSSD.
+- Automatic interval detection with explanations, confidence scores and manual overrides that never impersonate native laps.
+- Multi-activity comparison with normalised curves, deltas, largest-divergence windows and a synced crosshair.
+- Power-duration curve, insight cards and a horizontal zone distribution chart.
+- Data health centre with field coverage, sampling intervals and per-issue reasons.
+- Keyless map tiles with an Esri dark primary source, an OpenStreetMap fallback and a hard zoom-16 ceiling.
+- Local activity library with search, stored as a sidecar index in `%APPDATA%\FitBox\library.json`.
+- Weekly training trend aggregation with sessions, distance, moving time, ascent, load and peak power.
+- Climb detection and repeated-route grouping through a 5x5 GPS occupancy-grid signature.
+- Optional weather context from the keyless Open-Meteo archive endpoint and local equipment usage.
+- Read-only export to JSON, CSV and GPX plus a repair preview that never rewrites the source FIT.
+- Workspace layout presets for Overview, Analyze, Compare and Report.
+- Shareable local report package containing `summary.json`, `records.csv`, `track.gpx` and `report.md`.
+- Safe derived-field registry with two built-in fields and rejection of high-risk expressions.
+- `fitbox-cli` batch tool that summarises or exports many FIT files at once.
+- Optional cloud import connector metadata for Strava, Garmin Connect and Intervals.icu, all disabled by default.
+- Training structure review with threshold, VO2max and tempo interval templates.
+
+### Fixed
+
+- Project panel content no longer paints over the analysis area below it: the panel keeps its own column, the status cards moved into a collapsible section, and the file list scrolls inside the panel.
+- Native lap messages stay the only source of `Activity::laps`; detected intervals remain a separate derived analysis.
+
+### Changed
+
+- Map zoom is capped at the tile source limit so placeholder tiles are never requested.
+- Overview splitter keeps a 300 px minimum and switches the metric block to a compact layout below 344 px.
 ## [0.1.2] - 2026-12-12
 
 ### Added
