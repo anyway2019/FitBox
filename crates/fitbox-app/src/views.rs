@@ -120,6 +120,8 @@ pub struct AppView {
     library_path: Option<PathBuf>,
     search_input: Option<Entity<InputState>>,
     search_query: String,
+    /// Whether the project panel shows the M0.4/M0.5 status cards.
+    project_status_expanded: bool,
 }
 
 impl AppView {
@@ -163,6 +165,7 @@ impl AppView {
             library_path,
             search_input: None,
             search_query: String::new(),
+            project_status_expanded: false,
         };
         let startup_paths = if files.is_empty() {
             view.library_index
@@ -3870,10 +3873,11 @@ impl AppView {
         } else {
             i18n::tr(language, "没有匹配的活动", "No matching activities")
         };
+        // The panel body is one scroll region, so the file list sizes to its
+        // content instead of competing with the status cards for the height.
         let list = if rows.is_empty() {
             div()
-                .flex_1()
-                .min_h_0()
+                .w_full()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3886,21 +3890,60 @@ impl AppView {
             div()
                 .id("loaded-activities")
                 .w_full()
-                .flex_1()
-                .min_h_0()
+                .max_h(px(168.))
                 .overflow_y_scrollbar()
                 .child(v_flex().gap_1().p_2().children(rows))
                 .into_any_element()
         };
+        let status_toggle = h_flex()
+            .id("project-status-toggle")
+            .role(Role::Button)
+            .aria_label(i18n::tr(
+                language,
+                "状态与功能卡片",
+                "Status and feature cards",
+            ))
+            .w_full()
+            .h(px(30.))
+            .flex_shrink_0()
+            .items_center()
+            .justify_between()
+            .px_3()
+            .cursor_pointer()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background.opacity(0.04))
+            .child(div().text_xs().font_semibold().child(i18n::tr(
+                language,
+                "状态与功能",
+                "Status & features",
+            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(if self.project_status_expanded {
+                        "▾"
+                    } else {
+                        "▸"
+                    }),
+            )
+            .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                this.project_status_expanded = !this.project_status_expanded;
+                cx.notify();
+            }))
+            .into_any_element();
 
         v_flex()
             .w(px(392.))
             .h_full()
             .flex_shrink_0()
+            .min_h_0()
             .rounded_sm()
             .border_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().tab_bar)
+            .overflow_hidden()
             .child(
                 h_flex()
                     .h(px(32.))
@@ -3960,48 +4003,73 @@ impl AppView {
                             ),
                     ),
             )
-            .when_some(current_card, |this, card| this.child(card))
-            .when_some(trend_card, |this, card| this.child(card))
-            .when_some(route_card, |this, card| this.child(card))
-            .when_some(context_card, |this, card| this.child(card))
-            .when_some(export_card, |this, card| this.child(card))
-            .child(preset_card)
-            .child(derived_card)
-            .child(cli_card)
-            .child(cloud_card)
-            .child(training_card)
-            .child(h_flex().w_full().px_3().pb_2().pt_1().child(
-                if let Some(input) = self.search_input.as_ref() {
-                    Input::new(input)
-                        .id("project-search")
-                        .aria_label(i18n::tr(language, "搜索活动", "Search activities"))
-                        .w_full()
-                        .into_any_element()
-                } else {
-                    div().into_any_element()
-                },
-            ))
+            // The panel has a fixed height, so everything below the header
+            // lives in one scroll region. The status cards added in M0.4/M0.5
+            // used to overflow the panel and paint over the analysis area.
             .child(
-                h_flex()
-                    .h(px(28.))
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_between()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(div().text_xs().font_semibold().child(i18n::tr(
-                        language,
-                        "文件列表",
-                        "Files",
-                    )))
-                    .child(div().text_xs().text_color(muted).child(i18n::tr(
-                        language,
-                        "拖拽导入",
-                        "Drag to import",
-                    ))),
+                div()
+                    .id("project-panel-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .when_some(current_card, |this, card| this.child(card))
+                            .child(status_toggle)
+                            .when(self.project_status_expanded, |this| {
+                                this.child(
+                                    v_flex()
+                                        .w_full()
+                                        .when_some(trend_card, |this, card| this.child(card))
+                                        .when_some(route_card, |this, card| this.child(card))
+                                        .when_some(context_card, |this, card| this.child(card))
+                                        .when_some(export_card, |this, card| this.child(card))
+                                        .child(preset_card)
+                                        .child(derived_card)
+                                        .child(cli_card)
+                                        .child(cloud_card)
+                                        .child(training_card),
+                                )
+                            })
+                            .child(h_flex().w_full().px_3().pb_2().pt_1().child(
+                                if let Some(input) = self.search_input.as_ref() {
+                                    Input::new(input)
+                                        .id("project-search")
+                                        .aria_label(i18n::tr(
+                                            language,
+                                            "搜索活动",
+                                            "Search activities",
+                                        ))
+                                        .w_full()
+                                        .into_any_element()
+                                } else {
+                                    div().into_any_element()
+                                },
+                            ))
+                            .child(
+                                h_flex()
+                                    .h(px(28.))
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .justify_between()
+                                    .px_3()
+                                    .border_b_1()
+                                    .border_color(cx.theme().border)
+                                    .child(div().text_xs().font_semibold().child(i18n::tr(
+                                        language,
+                                        "文件列表",
+                                        "Files",
+                                    )))
+                                    .child(div().text_xs().text_color(muted).child(i18n::tr(
+                                        language,
+                                        "拖拽导入",
+                                        "Drag to import",
+                                    ))),
+                            )
+                            .child(list),
+                    ),
             )
-            .child(list)
             .into_any_element()
     }
     fn tab_bar(&self, cx: &mut Context<Self>) -> AnyElement {
