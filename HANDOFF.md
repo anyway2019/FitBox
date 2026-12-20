@@ -1,6 +1,6 @@
 # FitBox 工程交接与上下文锚点
 
-> 最后更新：2026-12-19
+> 最后更新：2026-12-20
 > 工作区：`D:\fork\FitBox`
 > 分支 / 基线：`main` / `fd62ab8 feat: complete FitBox 0.3 insight foundation`
 > 本文件是长任务的**唯一持久事实源**。进入新上下文或上下文压缩恢复后，先读 `AGENTS.md` 与本文件，再决定下一步；不要从旧聊天记录猜当前状态。
@@ -322,6 +322,26 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
   - `cargo test -p fitbox-core`：通过，新增 2 个 training 测试；总计 23 + 4 + 11 + 10 测试与 1 doctest。
   - `cargo build -p fitbox-app`：通过。
 
+### 2.16 项目面板溢出重叠修复（M0.4/M0.5 引入的布局回归）
+
+- **现象**：概览页左侧项目面板的内容被底部分析区遮盖。面板里的状态卡画到了下方 readout 提示条、洞察卡与时间轴分析之上，左列出现半截文字、图例与卡片边框互相叠压。
+- **归属**：**M0.4（Library & Trust）引入的布局回归**，M0.5 各片继续加卡后加剧。
+  - M0.3 的项目面板以「文件列表」收尾，`import_panel()` 的根容器是定高 `h_full()`，既没有滚动区也没有裁剪约束。
+  - M0.4 第二片（`a52074d`）起陆续往面板里追加状态卡：周趋势 → 爬坡/路线 → 天气/装备 → 导出/修复 → 布局预设 → 派生字段/插件 → CLI 批处理 → 云平台导入 → 训练模板。
+  - 面板内容高度超过定高容器，而 GPUI 默认不裁剪溢出，于是卡片被画到了下方区域；文件列表反而被 `flex_1` 挤到零高度而完全看不见。
+- **修复**（`crates/fitbox-app/src/views.rs`，提交 `feaac20`）：
+  - 项目面板根容器补 `min_h_0()` + `overflow_hidden()`，标题栏以下内容统一进入一个 `overflow_y_scroll` 滚动区（`#project-panel-scroll`），任何内容都不会再溢出到下方分析区。
+  - 文件列表不再用 `flex_1` 抢高度，改为内容自适应 + `max_h(168px)` + 自身滚动条，文件条目始终可达。
+  - 9 张状态卡收进新增的折叠行「状态与功能」（`#project-status-toggle`，默认收起、可展开），面板默认回到产品方案 §5.1 的结构：当前活动摘要 → 状态与功能（折叠）→ 搜索 → 文件列表。
+- **验证**（命令均在 PowerShell 加载 `. .\scripts\vsenv.ps1` 后执行）：
+  - `cargo fmt --all` 后 `cargo fmt --all -- --check`：无 diff。
+  - `git diff --check`：通过，无 whitespace 错误。
+  - `cargo build -p fitbox-app`：通过。
+  - `cargo test -p fitbox-core`：23 + 4 + 11 + 10 个测试与 1 个 doctest 全绿。
+  - 实机（PID 44504，`target\debug\fitbox.exe` + `smoke-multisport.fit` / `smoke-ride.fit` / `smoke-run.fit`）：
+    - 收起态：面板底部停在「文件列表」边界，下方 readout 提示条、洞察卡（区间 / HR / 质量）与时间轴分析完整可见，无叠字、无压盖。
+    - 展开态：点击「状态与功能」后周趋势、爬坡/路线卡片正常显示，面板仍在自己列内，下方分析区不被遮挡。
+    - 可访问性树中 `#project-status-toggle` 暴露为 `按钮 状态与功能卡片`，可被辅助技术命中。
 ---
 
 ## 3. 当前唯一活动任务：项目全部完成
@@ -342,6 +362,7 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - M0.5 第五片“训练结构回顾与区间模板”已实现、验证并提交为 `e033815`。
 - 当前 HANDOFF 已无下一阶段；M0.4 与 M0.5 的全部最小切片均完成并 push。
 - 所有者已要求每个 worker 完成并验证通过后自动 push；本轮已 push 到 `origin/main`。
+- 项目面板溢出重叠修复已提交为 `feaac20 fix: keep project panel content inside its column`（M0.4 布局回归，详见 §2.16）。
 - 用户仍未授权 GitHub Release 或删除历史 React 项目；当前未 release。
 
 ### 3.2 关键语义决定（后续不要回退）
@@ -356,6 +377,10 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - **Overview splitter 的最小高度 300px 是产品布局约束。**
   - 高度低于 344px 时，右侧距离/2×2 指标使用 compact 字号与间距；不要把 `min_h` 再降到 300 以下。
   - handle 的鼠标移动/释放监听在 `overview-root`，不要只挂在 10px splitter 子元素上。
+- **项目面板是定高列。**
+  - 面板根容器必须有 `overflow_hidden`，标题栏以下的内容一律放进 `overflow_y_scroll` 滚动区（需要滚动能力时元素必须先有 `.id()`，`overflow_y_scroll` 来自 gpui 的 `StatefulInteractiveElement`）。
+  - 新增面板内容一律收进 `#project-status-toggle` 折叠区，不要直接追加在固定高度容器里，否则会压到下方分析区。
+  - 文件列表用内容自适应 + `max_h` + 自身滚动条，不要用 `flex_1` 与其它内容抢高度。
 
 ### 3.3 下一步执行顺序
 
@@ -526,6 +551,15 @@ cargo run -p fitbox-core --example make_smoke
 - [x] 本轮涉及的硬编码中文残留复查通过。
 
 ---
+### 7.4 项目面板（2026-12-20 回归修复）
+
+- [x] 收起态下面板内容不再压到下方 readout / 洞察卡 / 时间轴分析区域。
+- [x] 展开态下 9 张状态卡正常显示，且仍限制在面板列内。
+- [x] 文件列表条目不被挤没，文件数量多时自身滚动。
+- [x] 面板底部裁切干净，无半截文字与叠压边框。
+
+---
+
 ## 8. 长时间任务 / 多次上下文压缩的防丢失方案
 
 这是本项目采用的固定做法，后续每轮继续执行：
@@ -588,4 +622,5 @@ cargo run -p fitbox-core --example make_smoke
 **M0.5 第三片**：CLI 批处理已实现、验证并提交为 `f413807`，已 push。
 **M0.5 第四片**：可选云平台导入连接已实现、验证并提交为 `17be9bb`，已 push。
 **M0.5 第五片**：训练结构回顾与区间模板已实现、验证并提交为 `e033815`，已 push。
+**项目面板溢出重叠修复**：`feaac20`，归属 M0.4 布局回归，M0.5 加剧；修复内容与验证见 §2.16。
 **下一步**：项目按 HANDOFF 当前范围全部完成。
