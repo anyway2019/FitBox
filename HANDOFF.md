@@ -381,7 +381,7 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - 所有者已要求每个 worker 完成并验证通过后自动 push；本轮已 push 到 `origin/main`。
 - 项目面板溢出重叠修复已提交为 `feaac20 fix: keep project panel content inside its column`（M0.4 布局回归，详见 §2.16）。
 - GitHub Release **v0.1.3** 已发布：tag `v0.1.3` → `e22e9e1`，CI 产出 Windows 安装包/便携包与 Linux deb/tar.gz，见 §2.17。
-- 用户仍未授权 GitHub Release 或删除历史 React 项目；当前未 release。
+- 用户已授权 GitHub Release，v0.1.3 已发布；删除历史 React 项目仍未授权。
 
 ### 3.2 关键语义决定（后续不要回退）
 
