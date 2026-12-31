@@ -2,7 +2,7 @@
 
 > 最后更新：2026-12-31
 > 工作区：`D:\fork\FitBox`
-> 分支 / 基线：`main` / `85a4393 feat: preview FIT trims and safely export selected activity ranges`
+> 分支 / 功能基线：`main`、`release` / `431efbc feat: add derived channels, workout review and batch reports`，后续仅同步本交接记录。
 > 本文件是长任务的**唯一持久事实源**。进入新上下文或上下文压缩恢复后，先读 `AGENTS.md` 与本文件，再决定下一步；不要从旧聊天记录猜当前状态。
 
 ---
@@ -386,14 +386,15 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - 训练回顾涉及 `crates/fitbox-core/src/{training,metrics,intervals}.rs`。公开 `review_workout` 现在需要第三个参数 `&Athlete`，平均检测置信度改为 `Option<u8>`。使用平均 W / FTP 和平均 bpm / 最大心率比较，保留任一通道命中、70%–135% 时长容差。按轮次与顺序约束重复，记录命中依据、计划之外的区间。自动和手动范围的时间加权均截至末采样，手选不产生原生分圈。
 - 桌面涉及 `crates/fitbox-app/src/{session,chart,i18n,views,views/fields,views/workout,views/export,views/export/output}.rs`。分析页可添加、移除、查看当前活动的派生字段，按分段显示覆盖率、曲线和准星读数，缺测断线。区间页可用三种模板回顾检测结果或图表选区并回跳。多运动先选分段。修正 FTP 不足提示、5/10/20 分钟估算来源及图表边缘借用相邻分段采样的问题。选区 CSV/JSON/报告重算公式。
 - 批处理涉及 `crates/fitbox-cli/{Cargo.toml,src/main.rs,tests/batch.rs}` 和 `Cargo.lock`（测试复用已有 tempfile）。支持重复 `--field`、`--format report --out DIR`、`--help`、`--`，拒绝覆盖，单项失败继续并返回 1，参数错误返回 2。使用说明已写入 `README.md`、`README.en.md`。
-- 分步验证在 PowerShell 加载 `. .\scripts\vsenv.ps1` 后进行。运行了 `cargo test -p fitbox-core --test derived_fields --locked --offline`、`cargo test -p fitbox-cli --offline`、`cargo test -p fitbox-core --locked --offline --quiet` 和工作区验证。桌面与 CLI 证据见 §7.6。当前基线仍为 `85a4393`，M0.5 修改未暂存、未提交、未推送。未改历史 `src/`，未发布 Release。GitHub 推送时提示默认分支有 12 项依赖告警，本任务未进行漏洞核查。
+- 分步验证在 PowerShell 加载 `. .\scripts\vsenv.ps1` 后进行。运行了 `cargo test -p fitbox-core --test derived_fields --locked --offline`、`cargo test -p fitbox-cli --offline`、`cargo test -p fitbox-core --locked --offline --quiet` 和工作区验证。桌面与 CLI 证据见 §7.6。M0.5 以 `85a4393` 为开发基线，提交及推送结果见 §2.20。未改历史 `src/`，未发布 Release。GitHub 推送时提示默认分支有 12 项依赖告警，本任务未进行漏洞核查。
 
 ### 2.20 M0.5 提交与分支同步（2026-12-31）
 
 - 用户要求先推送当前版本，再推送 `release` 分支。核对 `git status --short`、`git log -1 --oneline`、`git ls-remote --heads origin`。起点为 `85a4393`，远端仅有 `main`，工作树与 §2.19 一致。范围为 §2.19 的源码、测试、Cargo 配置和中英文说明，以及本交接记录，共 25 个文件。
 - `.github/workflows/release.yml` 只响应 `v*` 标签。本次仅同步分支，保持版本号与既有发布产物不变。
+- 已执行 `git diff --cached --check`、`git commit -m "feat: add derived channels, workout review and batch reports"`，功能提交为 `431efbcfab8a08955d01b8c41ae23d10a9f1b10d`。先执行 `git push --no-follow-tags origin refs/heads/main:refs/heads/main`，再执行 `git push --no-follow-tags origin refs/heads/main:refs/heads/release`，两个分支已同步，未强推。随后的交接提交只更新 `HANDOFF.md`，同步到相同的两个分支。
 
-## 3. 当前唯一活动任务：M0.5 · 同步 main 与 release 分支
+## 3. 当前唯一活动任务：M0.5 · 本地分析和批量报告已推送，下一步见 §3.3
 
 用户指定的裁剪预览、另存与导出已实现并验证，证据见 §2.18、§7.5。M0.5 以产品方案 §9 和 §2.11–2.15 的已实现范围为起点。
 
@@ -632,6 +633,7 @@ cargo run -p fitbox-core --example make_smoke
 ### 7.7 M0.5 分支推送验收
 
 - [x] PowerShell 加载 `. .\scripts\vsenv.ps1` 后，复跑 `cargo fmt --all -- --check`、`cargo check --workspace --locked --offline`、`cargo test --workspace --locked --offline --quiet`、`cargo build -p fitbox-app -p fitbox-cli --locked --offline`，均通过，76 项测试全绿。文件清单匹配，`git diff --check` 通过。
+- [x] 功能推送后 `git ls-remote --heads origin refs/heads/main refs/heads/release` 返回两个 `431efbcfab8a08955d01b8c41ae23d10a9f1b10d`，`git status -sb` 工作树干净。核对最新交接提交时用同一命令对照 `git rev-parse HEAD`。
 
 ## 8. 长时间任务 / 多次上下文压缩的防丢失方案
 
