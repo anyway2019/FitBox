@@ -2,6 +2,21 @@
 
 All notable changes to FitBox are documented here.
 
+## [0.1.4] - 2026-12-31
+
+### Highlights
+
+- Preview a time range, inspect what will be kept or omitted and save a new FIT file. The original and existing destinations are protected. FIT copies omit device metadata, native laps, events, HRV and developer messages.
+- Export the same range as CSV, JSON, GPX or a PNG timeline. Local reports bundle the available files with a Markdown summary.
+- Add up to eight custom fields to an open activity in Analysis. Calculations preserve missing samples, show channel coverage and carry their formulas into report metadata.
+- Review detected intervals or a chart selection against Threshold, VO₂max and Tempo templates. Click a result to inspect it on the timeline.
+- Batch reports and custom fields are available in the source-built CLI with `--format report --out DIR` and `--field`.
+
+### Fixes
+
+- Workout review now compares time-weighted power and heart rate with the athlete's FTP and maximum heart rate, and respects planned repeats.
+- Charts and grade calculations stay within the selected sport session. Trimming preserves session boundaries and rebases distance to the start of the selection.
+
 ## [0.1.3] - 2026-12-20
 
 ### Added

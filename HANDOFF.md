@@ -2,7 +2,7 @@
 
 > 最后更新：2026-12-31
 > 工作区：`D:\fork\FitBox`
-> 分支 / 功能基线：`main`、`release` / `431efbc feat: add derived channels, workout review and batch reports`，后续仅同步本交接记录。
+> 分支 / 发版基线：`main`、`release` / `bb2aea9`，功能提交 `431efbc`。本次发布 v0.1.4，见 §2.21。
 > 本文件是长任务的**唯一持久事实源**。进入新上下文或上下文压缩恢复后，先读 `AGENTS.md` 与本文件，再决定下一步；不要从旧聊天记录猜当前状态。
 
 ---
@@ -44,7 +44,8 @@
 
 ### 1.3 用户指令与历史授权
 
-- 2026-12-31 最新指令“推送然后推送release分支”。将 §2.19 的 M0.5 改动提交并推送到 `origin/main`，再推送到 `origin/release`。本次不打标签、不创建 GitHub Release。
+- 2026-12-31 最新指令“打个 v0.1.4 标签，推送一版 release并且改为只要推送release就触发 GitHub Release 打包。”本次允许提交发布配置与版本、打标签、推送和发布 GitHub Release。
+- 之前的指令“推送然后推送release分支”已将 §2.19 的 M0.5 改动提交并推送到 `origin/main` 和 `origin/release`。
 - 此前的指令“把这版 commit 并 push，然后继续推进 M0.5 的里程碑”已完成 M0.4 的推送，见 §2.19。
 
 - 用户已要求产品方案、原型图、设计稿；交付物已保存到 `docs/`、`design/`，不删除。
@@ -68,7 +69,7 @@
 
 ---
 
-## 2. 状态快照（最新进度见 §2.20）
+## 2. 状态快照（最新进度见 §2.21）
 
 ### 2.1 工作树状态
 
@@ -394,7 +395,13 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - `.github/workflows/release.yml` 只响应 `v*` 标签。本次仅同步分支，保持版本号与既有发布产物不变。
 - 已执行 `git diff --cached --check`、`git commit -m "feat: add derived channels, workout review and batch reports"`，功能提交为 `431efbcfab8a08955d01b8c41ae23d10a9f1b10d`。先执行 `git push --no-follow-tags origin refs/heads/main:refs/heads/main`，再执行 `git push --no-follow-tags origin refs/heads/main:refs/heads/release`，两个分支已同步，未强推。随后的交接提交只更新 `HANDOFF.md`，同步到相同的两个分支。
 
-## 3. 当前唯一活动任务：M0.5 · 本地分析和批量报告已推送，下一步见 §3.3
+### 2.21 发布 v0.1.4 与 release 分支打包
+
+- 从 `bb2aea9` 开始，`Cargo.toml` 和 `Cargo.lock` 三个工作区包改为 0.1.4，`CHANGELOG.md` 新增本版说明。`README.md`、`README.en.md` 同步发版方法。
+- `.github/workflows/release.yml` 仅由推送 `release` 触发，读取 Cargo 版本并传给各平台，仅发布作业有写权限。旧 macos-14 运行器不受支持，切换为 macos-latest。发布等待所有构建结束，Windows 和 Linux 必需，macOS 可选。
+- `scripts/release-info.ps1` 解析标签实际提交和本版变更记录。新版本自动使用 `vX.Y.Z`，同版本不同提交生成 `vX.Y.Z-build.<短哈希>` 预发布版，保护已发布的标签和产物。
+
+## 3. 当前唯一活动任务：发布 v0.1.4 并验证 release 分支自动打包
 
 用户指定的裁剪预览、另存与导出已实现并验证，证据见 §2.18、§7.5。M0.5 以产品方案 §9 和 §2.11–2.15 的已实现范围为起点。
 
@@ -436,6 +443,8 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
   - 文件列表用内容自适应 + `max_h` + 自身滚动条，不要用 `flex_1` 与其它内容抢高度。
 
 ### 3.3 下一步执行顺序
+
+本次发布先核对 §7.8，验证标签、CI、Release 正文和安装包。发布后交接记录只同步到 `main`，避免重复触发打包。以下 M0.5 后续事项留待新指令。
 
 1. §2.19 本地分析和批量报告实现及验证见 §7.6。下一步继续 M0.5，优先用真实设备的不同采样间隔和多运动文件复核公式与训练回顾，评估公式预设的本地保存与复用。当前公式仅在活动打开期间有效。
 2. §2.14 的可选云导入仍只有默认关闭的连接器元数据，尚未接入或验证实际平台授权和导入。不将当前进度记作 M0.5 全部完成。
@@ -634,6 +643,12 @@ cargo run -p fitbox-core --example make_smoke
 
 - [x] PowerShell 加载 `. .\scripts\vsenv.ps1` 后，复跑 `cargo fmt --all -- --check`、`cargo check --workspace --locked --offline`、`cargo test --workspace --locked --offline --quiet`、`cargo build -p fitbox-app -p fitbox-cli --locked --offline`，均通过，76 项测试全绿。文件清单匹配，`git diff --check` 通过。
 - [x] 功能推送后 `git ls-remote --heads origin refs/heads/main refs/heads/release` 返回两个 `431efbcfab8a08955d01b8c41ae23d10a9f1b10d`，`git status -sb` 工作树干净。核对最新交接提交时用同一命令对照 `git rev-parse HEAD`。
+
+### 7.8 v0.1.4 发布验收
+
+- [x] PowerShell 加载 `. .\scripts\vsenv.ps1` 后 `cargo fmt --all -- --check`、`cargo check --workspace --locked --offline`、`cargo test --workspace --locked --offline --quiet`、`cargo build --release --locked --offline -p fitbox-app -p fitbox-cli` 通过，共 76 项测试。Windows 程序 ProductVersion 和 FileVersion 均为 0.1.4，CLI 骑行样本汇总 27.14 km、59:59、188 m。
+- [x] `go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 .github/workflows/release.yml` 通过。用 `cargo metadata --locked --no-deps --format-version 1` 核对版本，在 target 隔离目录执行发布脚本，验证新标签、已有附注标签、同版不同提交和仅提取当前版本的正文。
+- [ ] 远端标签、分支触发、安装包与正式发布结果待核验。
 
 ## 8. 长时间任务 / 多次上下文压缩的防丢失方案
 

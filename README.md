@@ -25,7 +25,7 @@ FitBox 是一个用于查看和分析 Garmin `.fit` 运动文件的原生桌面�
 发布包包括：
 
 - Windows：NSIS 安装程序和便携 ZIP
-- macOS：包含 `FitBox.app` 的 DMG
+- macOS 构建成功时附带包含 `FitBox.app` 的 DMG
 - Linux：DEB 安装包和便携 tar.gz
 
 ## 从源码构建
@@ -95,6 +95,14 @@ cargo test --workspace
 默认使用高德公开免 key 瓦片，失效时回退到 OpenStreetMap。可以通过 `FITBOX_TILE_URL` 覆盖主地图源，支持 `{z}`、`{x}` 和 `{y}` 占位符。
 
 Mapbox 默认未启用，因为它需要 access token。
+
+## 自动发布
+
+推送到 `release` 分支会自动打包并发布 GitHub Release。只推送 `main` 或标签不会触发打包。
+
+1. 发布新版本前，更新根目录 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 `CHANGELOG.md` 中的对应条目，测试并提交。
+2. 在准备发布的提交上执行 `git push origin HEAD:refs/heads/release`。工作流从 Cargo 读取版本，发布到该提交的 `vX.Y.Z` 标签。可以预先创建指向同一提交的标签。
+3. 如果同版本标签已指向其他提交，工作流会发布 `vX.Y.Z-build.<提交短哈希>` 预发布版，保留原有正式版。Windows 和 Linux 是必需构建，macOS 构建成功后会一同上传。
 
 ## Windows 代码签名
 

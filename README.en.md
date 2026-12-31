@@ -24,7 +24,7 @@ Download the latest Windows, macOS, or Linux package from [GitHub Releases](http
 Release artifacts:
 
 - Windows: NSIS installer and portable ZIP
-- macOS: DMG containing `FitBox.app`
+- A DMG containing `FitBox.app` when the macOS build succeeds
 - Linux: DEB package and portable tar.gz
 
 ## Build from source
@@ -95,6 +95,14 @@ The primary raster provider is AMap's public keyless endpoint. When unavailable,
 
 Mapbox is intentionally not configured by default because it requires an access token.
 
+
+## Automated releases
+
+Each push to the `release` branch builds packages and publishes a GitHub Release. Pushing only `main` or a tag does not start packaging.
+
+1. For a new version, update the workspace version in `Cargo.toml`, refresh `Cargo.lock`, add the corresponding entry to `CHANGELOG.md`, test and commit.
+2. From the intended commit, run `git push origin HEAD:refs/heads/release`. The workflow reads the Cargo version and publishes `vX.Y.Z` at the pushed commit. You may also create the tag at that commit beforehand.
+3. If that version tag already points elsewhere, the workflow publishes a `vX.Y.Z-build.<short-sha>` prerelease and preserves the stable release. Windows and Linux are required. A successful macOS build is included in the same release.
 
 ## Windows code signing
 
