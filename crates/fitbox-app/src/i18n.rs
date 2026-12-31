@@ -82,6 +82,7 @@ pub fn series_label(language: Language, id: &str) -> String {
         "temperature" => tr(language, "温度", "Temperature").to_string(),
         "grade" => tr(language, "坡度", "Grade").to_string(),
         "hrv:rr" => tr(language, "HRV RR 间期", "HRV RR intervals").to_string(),
+        _ if id.starts_with("derived:") => id["derived:".len()..].to_string(),
         _ if id.starts_with("dev:") => {
             let rest = id.strip_prefix("dev:").unwrap_or(id);
             let parts: Vec<&str> = rest.splitn(3, ':').collect();

@@ -355,17 +355,23 @@ pub fn power_curve(records: &[Record]) -> Vec<BestEffort> {
 /// are shorter fall back to the longest window they can supply (down to five
 /// minutes), discounted further because shorter efforts read high.
 pub fn estimate_ftp(records: &[Record]) -> Option<f64> {
-    const LADDER: [u32; 3] = [1200, 600, 300];
-    let effort = best_efforts(records, |r| r.power, &LADDER)
-        .into_iter()
-        .next()?;
-    let factor = match effort.seconds {
-        1200 => 0.95,
-        600 => 0.90,
-        _ => 0.85,
-    };
+    let durations = FTP_LADDER.map(|(seconds, _)| seconds);
+    let efforts = best_efforts(records, |r| r.power, &durations);
+    let (effort, factor) = ftp_estimate_basis(&efforts)?;
     let ftp = effort.value * factor;
     (ftp > 0.0).then_some(ftp)
+}
+
+const FTP_LADDER: [(u32, f64); 3] = [(1200, 0.95), (600, 0.90), (300, 0.85)];
+
+/// Select the same reference duration and factor for the calculation and its UI label.
+pub fn ftp_estimate_basis(efforts: &[BestEffort]) -> Option<(&BestEffort, f64)> {
+    FTP_LADDER.into_iter().find_map(|(seconds, factor)| {
+        efforts
+            .iter()
+            .find(|e| e.seconds == seconds)
+            .map(|e| (e, factor))
+    })
 }
 
 /// Coggan power zones as absolute watt bounds.

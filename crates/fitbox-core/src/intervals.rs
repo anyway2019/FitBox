@@ -383,6 +383,25 @@ fn rolling_time_mean(
     out
 }
 
+/// Review a chart selection without adding a lap or a detector prediction.
+/// Trim the input slice at the last sample to exclude time after the selection.
+pub fn selected_interval(records: &[Record], (from, to): (f64, f64)) -> Option<Interval> {
+    let start = records.partition_point(|r| r.t < from);
+    let end = records.partition_point(|r| r.t <= to);
+    if start + 1 >= end || records[start].t >= records[end - 1].t {
+        return None;
+    }
+    Some(interval_from_range(
+        records,
+        1,
+        start,
+        end,
+        IntervalSource::Manual,
+        false,
+        None,
+    ))
+}
+
 fn interval_from_range(
     records: &[Record],
     id: usize,
@@ -393,6 +412,8 @@ fn interval_from_range(
     ftp: Option<f64>,
 ) -> Interval {
     let end_exclusive = end_exclusive.min(records.len());
+    // No weight from the next interval when reviewing this one on the chart.
+    let records = &records[..end_exclusive];
     let stats = metrics::lap_stats(records, (start, end_exclusive));
     let normalized_power = metrics::normalized_power(records, (start, end_exclusive));
     let intensity_factor = ftp
@@ -535,5 +556,6 @@ fn nearest_record(records: &[Record], t: f64) -> Option<usize> {
 
 /// Convenience helper for callers that need lap-style stats for an interval.
 pub fn interval_stats(records: &[Record], interval: &Interval) -> LapStats {
+    let records = &records[..interval.record_end.min(records.len())];
     metrics::lap_stats(records, (interval.record_start, interval.record_end))
 }

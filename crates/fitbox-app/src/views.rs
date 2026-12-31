@@ -1,6 +1,8 @@
 //! The application window: activity list, tabs, and every analysis panel.
 
 mod export;
+mod fields;
+mod workout;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -125,6 +127,8 @@ pub struct AppView {
     /// Whether the project panel shows the M0.4/M0.5 status cards.
     project_status_expanded: bool,
     export: Option<export::ExportPanel>,
+    field_editor: Option<fields::FieldEditor>,
+    workout_template: usize,
 }
 
 impl AppView {
@@ -170,6 +174,8 @@ impl AppView {
             search_query: String::new(),
             project_status_expanded: false,
             export: None,
+            field_editor: None,
+            workout_template: 0,
         };
         let startup_paths = if files.is_empty() {
             view.library_index
@@ -324,6 +330,7 @@ impl AppView {
         let duration = session.duration;
         self.selected = Some(index);
         self.export = None;
+        self.field_editor = None;
         self.scope = None;
         self.cursor = None;
         self.range = (0.0, duration.max(1.0));
@@ -1751,6 +1758,28 @@ impl AppView {
                 String::new(),
             ));
         }
+        for field in session
+            .series
+            .iter()
+            .filter(|s| s.id.starts_with("derived:"))
+        {
+            let value = field
+                .points
+                .get(index)
+                .map(|p| p.1)
+                .filter(|v| v.is_finite());
+            items.push((
+                format!(
+                    "{} · {}",
+                    i18n::series_label(language, &field.id),
+                    i18n::channel_source_label(language, field.source)
+                ),
+                value
+                    .map(|v| field.format(v, false))
+                    .unwrap_or_else(|| "--".into()),
+                field.unit.clone(),
+            ));
+        }
         h_flex()
             .flex_wrap()
             .gap_4()
@@ -1794,7 +1823,10 @@ impl AppView {
                     .gap_2()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(format!("{title} ({})", series.unit_label(pace)))
+                    .child(match series.unit_label(pace) {
+                        "" => title,
+                        unit => format!("{title} ({unit})"),
+                    })
                     .when(series.source != ChannelSource::Native, |this| {
                         this.child(
                             div()
@@ -1870,23 +1902,14 @@ impl AppView {
         let visible_series: Vec<&Series> = ids
             .iter()
             .filter_map(|id| session.series.iter().find(|series| series.id == *id))
-            .filter(|series| match scope_bounds {
-                Some((start, end)) => {
-                    series
-                        .points
-                        .iter()
-                        .filter(|point| point.0 >= start && point.0 <= end)
-                        .count()
-                        >= 2
-                }
-                None => true,
-            })
+            .filter(|series| series.has_samples(scope_bounds))
             .collect();
         let visible_count = visible_series.len();
         let mut children = Vec::new();
         for (position, series) in visible_series.into_iter().enumerate() {
             let spec = ChartSpec {
                 series: series.clone(),
+                scope_bounds,
                 x_min: self.range.0,
                 x_max: self.range.1,
                 cursor: self.cursor,
@@ -2593,21 +2616,36 @@ impl AppView {
         let ftp_text = athlete
             .ftp
             .map(|v| {
-                let note = source_note(
-                    athlete.ftp_source,
-                    i18n::tr(
-                        language,
-                        "按最佳 20 分钟功率的 95% 估算",
-                        "Estimated from 95% of best 20-minute power",
-                    ),
-                );
+                let estimate = fitbox_core::metrics::ftp_estimate_basis(&session.power_curve)
+                    .map(|(effort, factor)| {
+                        let minutes = effort.seconds / 60;
+                        let percent = factor * 100.;
+                        if language == Language::Chinese {
+                            format!("按最佳 {minutes} 分钟功率的 {percent:.0}% 估算")
+                        } else {
+                            format!("Estimated from {percent:.0}% of best {minutes}-minute power")
+                        }
+                    })
+                    .unwrap_or_else(|| i18n::tr(language, "估算", "Estimated").into());
+                let note = source_note(athlete.ftp_source, &estimate);
                 if language == Language::Chinese {
                     format!("{v:.0} W（{note}）")
                 } else {
                     format!("{v:.0} W ({note})")
                 }
             })
-            .unwrap_or_else(|| i18n::tr(language, "无功率数据", "No power data").to_string());
+            .unwrap_or_else(|| {
+                if has_power {
+                    i18n::tr(
+                        language,
+                        "文件未提供 FTP，持续功率数据不足以估算",
+                        "No FTP in file and insufficient sustained power to estimate it",
+                    )
+                } else {
+                    i18n::tr(language, "无功率数据", "No power data")
+                }
+                .to_string()
+            });
         let max_hr_text = athlete
             .max_hr
             .map(|v| {
@@ -2645,6 +2683,8 @@ impl AppView {
             )))
             .into_any_element()];
 
+        children.push(self.workout_review(session, intervals, cx));
+
         if !intervals.is_empty() {
             children.push(
                 v_flex()
@@ -2675,7 +2715,13 @@ impl AppView {
                     .into_any_element(),
             );
         } else if has_power || has_heart_rate {
-            let detail = if has_power {
+            let detail = if has_power && athlete.ftp.is_none() {
+                i18n::tr(
+                    language,
+                    "缺少 FTP，无法自动检测功率区间。可在图表中手动选择时间段。",
+                    "Power detection requires FTP. Select a time range on the chart to review it manually.",
+                )
+            } else if has_power {
                 i18n::tr(
                     language,
                     "未检测到持续 3 分钟以上、高于 115% FTP 的功率区间",
@@ -3599,7 +3645,7 @@ impl AppView {
                     .into_any_element()
             }))
             .into_any_element();
-        let derived_count = fitbox_core::DerivedFieldRegistry::builtin().list().len();
+        let derived_count = self.current().map_or(0, |s| s.formulas.len());
         let derived_card = v_flex()
             .w_full()
             .gap_1()
@@ -3614,20 +3660,29 @@ impl AppView {
                     .justify_between()
                     .child(div().text_xs().font_semibold().child(i18n::tr(
                         language,
-                        "派生字段 / 插件",
-                        "Derived fields / plugins",
+                        "派生字段",
+                        "Derived fields",
                     )))
                     .child(div().text_xs().text_color(muted).child(i18n::tr(
                         language,
-                        "安全注册表",
-                        "Safe registry",
+                        "本地计算",
+                        "On device",
                     ))),
             )
             .child(div().text_xs().child(if language == Language::Chinese {
-                format!("{derived_count} 个内置派生字段")
+                format!("此活动已添加 {derived_count} 个字段")
             } else {
-                format!("{derived_count} built-in derived fields")
+                format!("{derived_count} fields added to this activity")
             }))
+            .when(self.current().is_some(), |card| {
+                card.child(
+                    Button::new("project-formulas")
+                        .outline()
+                        .small()
+                        .label(i18n::tr(language, "编辑派生字段", "Edit derived fields"))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_fields(window, cx))),
+                )
+            })
             .into_any_element();
         let cli_card = v_flex()
             .w_full()
@@ -3643,8 +3698,8 @@ impl AppView {
             )))
             .child(div().text_xs().text_color(muted).child(i18n::tr(
                 language,
-                "fitbox-cli 支持多文件汇总与导出",
-                "fitbox-cli supports multi-file summary and export",
+                "fitbox-cli 支持批量报告与 --field 公式",
+                "fitbox-cli supports batch reports and --field formulas",
             )))
             .into_any_element();
         let cloud_count = fitbox_core::available_connectors()
@@ -3709,6 +3764,18 @@ impl AppView {
                         format!("{training_templates} built-in structure templates")
                     }),
             )
+            .when(self.current().is_some(), |card| {
+                card.child(
+                    Button::new("project-workout")
+                        .outline()
+                        .small()
+                        .label(i18n::tr(language, "回顾训练", "Review workout"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.tab = Tab::Zones;
+                            cx.notify();
+                        })),
+                )
+            })
             .into_any_element();
         let current_card =
             self.current().map(|session| {
@@ -4224,15 +4291,18 @@ impl AppView {
             )
             .into_any_element()
     }
-    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let chart_zoomed = self.current().is_some_and(|session| {
+    fn chart_zoomed(&self) -> bool {
+        self.current().is_some_and(|session| {
             let (start, end) = self
                 .current_segment()
                 .map(|segment| (segment.start_t, segment.end_t.max(segment.start_t + 1.0)))
                 .unwrap_or((0.0, session.duration.max(1.0)));
             (self.range.0 - start).abs() > 0.5 || (self.range.1 - end).abs() > 0.5
-        });
-        let zoomed = chart_zoomed || self.map.manual;
+        })
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let zoomed = self.chart_zoomed() || self.map.manual;
         let has_multiple_segments = self
             .current()
             .is_some_and(|session| session.segments.len() > 1);
@@ -4404,15 +4474,8 @@ impl AppView {
             .map(|segment| (segment.start_t, segment.end_t));
         if let Some(session) = self.current() {
             for series in &session.series {
-                if let Some((start, end)) = scope_bounds {
-                    let samples = series
-                        .points
-                        .iter()
-                        .filter(|point| point.0 >= start && point.0 <= end)
-                        .count();
-                    if samples < 2 {
-                        continue;
-                    }
+                if !series.has_samples(scope_bounds) {
+                    continue;
                 }
                 if series.source == ChannelSource::Hrv {
                     hrv_ids.push(series.id.as_str());
@@ -4432,6 +4495,7 @@ impl AppView {
             .child(
                 v_flex()
                     .gap_4()
+                    .child(self.field_controls(cx))
                     .child(self.readout(cx))
                     .when(has_scalar, |this| {
                         this.child(self.chart_section(
@@ -4440,8 +4504,8 @@ impl AppView {
                             i18n::tr(self.language, "通道时间轴", "Channel timeline"),
                             i18n::tr(
                                 self.language,
-                                "原生与开发者字段 · 缺失值保持断点 · 十字准星联动",
-                                "Native and developer fields · gaps stay missing · synced crosshair",
+                                "原生、开发者与派生字段 · 十字准星联动",
+                                "Native, developer and derived fields · synced crosshair",
                             ),
                             cx,
                         ))

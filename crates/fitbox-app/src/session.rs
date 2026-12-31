@@ -7,7 +7,7 @@ use fitbox_core::format;
 use fitbox_core::intervals::{detect_intervals_in_records, Interval};
 use fitbox_core::metrics::{self, Athlete, BestEffort, Summary, Zone};
 use fitbox_core::model::{Activity, Record, Sport};
-use fitbox_core::series;
+use fitbox_core::{series, Formula, FormulaError};
 use gpui_kit::Hsla;
 
 use crate::theme;
@@ -31,6 +31,26 @@ pub struct Series {
 }
 
 impl Series {
+    /// Limit both chart padding and cursor lookup to the selected FIT session.
+    pub fn scoped_points(&self, bounds: Option<(f64, f64)>) -> &[(f64, f64)] {
+        match bounds {
+            Some((start, end)) => {
+                let lo = self.points.partition_point(|p| p.0 < start);
+                let hi = self.points.partition_point(|p| p.0 <= end);
+                &self.points[lo..hi.max(lo)]
+            }
+            None => self.points.as_slice(),
+        }
+    }
+
+    pub fn has_samples(&self, bounds: Option<(f64, f64)>) -> bool {
+        self.scoped_points(bounds)
+            .iter()
+            .filter(|p| p.1.is_finite())
+            .nth(1)
+            .is_some()
+    }
+
     /// Format a value with the unit the chart shows.
     pub fn format(&self, value: f64, pace: bool) -> String {
         match self.id.as_str() {
@@ -39,6 +59,13 @@ impl Series {
             "altitude" | "grade" => format::elevation(value),
             "temperature" => format::one_decimal(value),
             "hrv:rr" => format::one_decimal(value),
+            id if id.starts_with("derived:") => {
+                if value == 0. || (0.01..100_000.).contains(&value.abs()) {
+                    format!("{value:.2}")
+                } else {
+                    format!("{value:.2e}")
+                }
+            }
             _ => format::integer(value),
         }
     }
@@ -188,6 +215,7 @@ pub struct Session {
     pub athlete: Athlete,
     pub summary: Summary,
     pub series: Vec<Series>,
+    pub formulas: Vec<Formula>,
     pub power_zones: Option<ZoneData>,
     pub heart_rate_zones: Option<ZoneData>,
     pub power_curve: Vec<BestEffort>,
@@ -356,6 +384,7 @@ impl Session {
             athlete,
             summary,
             series: chart_series,
+            formulas: Vec::new(),
             power_zones,
             heart_rate_zones,
             power_curve,
@@ -368,6 +397,39 @@ impl Session {
             duration,
             pace,
         }
+    }
+
+    pub fn add_formula(&mut self, formula: Formula) -> Result<(), FormulaError> {
+        formula.clone().add_to(&mut self.formulas)?;
+        // Keep a slot per record for cursor lookup. The renderer treats the
+        // non-finite marker as a pen lift. Exports use Option values directly.
+        let points: Vec<_> = self
+            .activity
+            .records
+            .iter()
+            .zip(formula.evaluate(&self.activity))
+            .map(|(r, v)| (r.t, v.unwrap_or(f64::NAN)))
+            .collect();
+        self.channels.add_formula(&formula, &points);
+        self.series.insert(
+            0,
+            Series {
+                id: formula.channel_id(),
+                unit: formula.unit().into(),
+                color: theme::hex(theme::CADENCE),
+                source: ChannelSource::Derived,
+                points: Arc::new(points),
+                kind: SeriesKind::Line,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn remove_formula(&mut self, name: &str) {
+        let id = format!("derived:{name}");
+        self.formulas.retain(|f| f.id() != name);
+        self.series.retain(|s| s.id != id);
+        self.channels.channels.retain(|c| c.id != id);
     }
 
     /// Index of the record nearest to a time in seconds.
@@ -678,5 +740,52 @@ fn percentile_range(records: &[Record], metric: MapMetric) -> (f64, f64) {
         (low, high)
     } else {
         (low, low + 1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_series_keep_sample_positions_and_never_replace_source_channels() {
+        let mut a = fitbox_core::parse_activity(
+            "ride.fit".into(),
+            &fitbox_core::synth::sample_file(Default::default()),
+        )
+        .unwrap();
+        a.records[1].power = None;
+        let mut session = Session::new(a);
+        let count = session.series.len();
+        let n = session.activity.records.len();
+        session
+            .add_formula("power[kW]=power/1000".parse().unwrap())
+            .unwrap();
+        assert_eq!(
+            session.add_formula("power=1".parse().unwrap()),
+            Err(FormulaError::Duplicate)
+        );
+        let chart = &session.series[0];
+        assert_eq!(chart.source, ChannelSource::Derived);
+        assert!(chart.points[1].1.is_nan());
+        assert_eq!(chart.points.len(), n);
+        assert!(!chart.has_samples(Some((0., 1.))));
+        assert!(chart.has_samples(Some((0., 2.))));
+        let points = chart.scoped_points(Some((10., 20.)));
+        let visible = series::clip_range(points, 10., 20.);
+        assert_eq!(visible.len(), 11);
+        assert_eq!(visible.first().unwrap().0, 10.);
+        assert_eq!(visible.last().unwrap().0, 20.);
+        let descriptor = session.channels.channel("derived:power").unwrap();
+        assert_eq!(descriptor.sample_count, n - 1);
+        assert_eq!(descriptor.unit, "kW");
+        session.remove_formula("power");
+        assert!(session.formulas.is_empty());
+        assert_eq!(session.series.len(), count);
+        assert!(session.channels.channel("derived:power").is_none());
+        assert_eq!(
+            session.channels.channel("power").unwrap().source,
+            ChannelSource::Native
+        );
     }
 }

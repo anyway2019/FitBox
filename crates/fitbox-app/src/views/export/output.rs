@@ -4,8 +4,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use fitbox_core::{
-    activity_for_range, export_csv, export_gpx, export_json, trim_to_fit, write_new_file, Activity,
-    ReportError, TrimPreview,
+    activity_for_range,
+    export::{export_csv_with_fields, export_json_with_fields},
+    export_gpx, trim_to_fit, write_new_file, Activity, Formula, ReportError, TrimPreview,
 };
 
 use super::snapshot;
@@ -79,6 +80,7 @@ impl Output {
         path: &Path,
         source: &Activity,
         preview: &TrimPreview,
+        fields: &[Formula],
     ) -> io::Result<()> {
         if !preview.valid {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -97,17 +99,19 @@ impl Output {
         };
         match self {
             Self::Fit => unreachable!(),
-            Self::Csv => write_new_file(path, export_csv(activity).as_bytes()),
+            Self::Csv => write_new_file(path, export_csv_with_fields(activity, fields).as_bytes()),
             Self::Json => write_new_file(
                 path,
-                export_json(activity).map_err(io::Error::other)?.as_bytes(),
+                export_json_with_fields(activity, fields)
+                    .map_err(io::Error::other)?
+                    .as_bytes(),
             ),
             Self::Gpx if !activity.has_gps() => Err(io::ErrorKind::InvalidInput.into()),
             Self::Gpx => write_new_file(path, export_gpx(activity).as_bytes()),
             Self::Png => write_new_file(path, &snapshot::render(activity)?),
             Self::Report => {
                 let png = snapshot::render(activity)?;
-                fitbox_core::report::write_report_with_snapshot(activity, path, Some(&png))
+                fitbox_core::report::write_report_with_fields(activity, path, Some(&png), fields)
                     .map(|_| ())
                     .map_err(|err| match err {
                         ReportError::CreateDir { source, .. }

@@ -40,7 +40,10 @@ pub use compare::{
     CompareChannel, Divergence, MetricDelta,
 };
 pub use connectors::{available_connectors, token_is_local_only, CloudProvider, Connector};
-pub use derived::{valid_expression, DerivedFieldKind, DerivedFieldRegistry, DerivedFieldSpec};
+pub use derived::{
+    valid_expression, DerivedFieldKind, DerivedFieldRegistry, DerivedFieldSpec, Formula,
+    FormulaError,
+};
 pub use export::{
     export_csv, export_gpx, export_json, repair_preview, write_new_file, ExportError, RepairPreview,
 };
@@ -59,7 +62,8 @@ pub use repair::{activity_for_range, trim_preview, trim_to_fit, RepairError, Tri
 pub use report::{write_report_package, ReportError, ReportPackage};
 pub use routes::{detect_climbs, repeated_routes, route_signature, Climb, RepeatedRoute};
 pub use training::{
-    builtin_templates, review_workout, template_by_id, IntervalTemplate, WorkoutReview, WorkoutStep,
+    builtin_templates, review_workout, template_by_id, IntervalTemplate, WorkoutEvidence,
+    WorkoutReview, WorkoutStep,
 };
 pub use trends::{weekly_trends, WeeklyTrend};
 pub use weather::{

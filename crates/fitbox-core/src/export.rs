@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::metrics::{self, Athlete};
 use crate::model::{Activity, DeveloperSample};
+use crate::Formula;
 
 /// Never truncate an existing file, even if the file chooser confirmed a
 /// replacement, the name aliases the source, or another writer wins the race.
@@ -66,7 +67,7 @@ pub fn repair_preview(activity: &Activity) -> RepairPreview {
 /// The UI summary uses numeric placeholders for several totals. Export only
 /// totals with evidence, and never substitute the final sport's totals for
 /// those of a multisport activity.
-pub(crate) struct ExportSummary {
+pub struct ExportSummary {
     pub stats: metrics::Summary,
     pub distance: Option<f64>,
     pub moving: Option<f64>,
@@ -75,7 +76,7 @@ pub(crate) struct ExportSummary {
     pub ftp_source: Option<&'static str>,
 }
 
-pub(crate) fn export_summary(activity: &Activity) -> ExportSummary {
+pub fn export_summary(activity: &Activity) -> ExportSummary {
     let records = &activity.records;
     let session = match activity.sessions.as_slice() {
         [] => activity.session.as_ref(),
@@ -111,9 +112,16 @@ pub(crate) fn export_summary(activity: &Activity) -> ExportSummary {
 }
 
 pub fn export_json(activity: &Activity) -> Result<String, ExportError> {
+    export_json_with_fields(activity, &[])
+}
+
+pub fn export_json_with_fields(
+    activity: &Activity,
+    fields: &[Formula],
+) -> Result<String, ExportError> {
     let export = export_summary(activity);
     let summary = &export.stats;
-    let value = json!({
+    let mut value = json!({
         "file_name": activity.file_name,
         "file_size": activity.file_size,
         "sport": if activity.sessions.len() > 1 { "multisport" } else { &activity.sport_name },
@@ -156,6 +164,22 @@ pub fn export_json(activity: &Activity) -> Result<String, ExportError> {
             "issues": repair_preview(activity).issues,
         }
     });
+    if !fields.is_empty() {
+        value["derived_fields"] = serde_json::Value::Array(
+            fields
+                .iter()
+                .map(|field| {
+                    let samples = field.evaluate(activity);
+                    let finite = || samples.iter().flatten().copied();
+                    json!({
+                        "id": field.channel_id(), "source": "Derived", "unit": field.unit(),
+                        "expression": field.expression(), "sample_count": finite().count(),
+                        "min": finite().reduce(f64::min), "max": finite().reduce(f64::max),
+                    })
+                })
+                .collect(),
+        );
+    }
     serde_json::to_string_pretty(&value).map_err(ExportError::Json)
 }
 
@@ -168,6 +192,10 @@ fn developer_key(s: &DeveloperSample) -> (Option<u8>, Option<u8>, &str) {
 }
 
 pub fn export_csv(activity: &Activity) -> String {
+    export_csv_with_fields(activity, &[])
+}
+
+pub fn export_csv_with_fields(activity: &Activity, fields: &[Formula]) -> String {
     let mut out = String::from(
         "t,timestamp,lat,lon,distance_m,speed_ms,altitude_m,heart_rate_bpm,power_w,cadence_rpm,temperature_c",
     );
@@ -186,8 +214,15 @@ pub fn export_csv(activity: &Activity) -> String {
             name.replace('"', "\"\"")
         );
     }
+    let computed: Vec<_> = fields
+        .iter()
+        .map(|field| {
+            let _ = write!(out, ",{}", field.channel_id());
+            field.evaluate(activity)
+        })
+        .collect();
     out.push('\n');
-    for record in &activity.records {
+    for (index, record) in activity.records.iter().enumerate() {
         let _ = write!(
             out,
             "{},{},{},{},{},{},{},{},{},{},{}",
@@ -211,6 +246,10 @@ pub fn export_csv(activity: &Activity) -> String {
                 .find(|s| developer_key(s) == key);
             out.push(',');
             out.push_str(&optional(sample.map(|s| s.value)));
+        }
+        for column in &computed {
+            out.push(',');
+            out.push_str(&optional(column[index]));
         }
         out.push('\n');
     }

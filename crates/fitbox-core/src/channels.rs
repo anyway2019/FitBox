@@ -123,6 +123,19 @@ pub struct ChannelRegistry {
 }
 
 impl ChannelRegistry {
+    /// Add a user calculation without changing the source file's health score.
+    pub fn add_formula(&mut self, formula: &crate::Formula, points: &[(f64, f64)]) {
+        let samples: Vec<_> = points.iter().copied().filter(|p| p.1.is_finite()).collect();
+        self.channels.push(record_channel(
+            &formula.channel_id(),
+            formula.id(),
+            formula.unit(),
+            ChannelSource::Derived,
+            &samples,
+            points.len(),
+        ));
+    }
+
     pub fn build(activity: &Activity) -> ChannelRegistry {
         let records = &activity.records;
         let total = records.len();

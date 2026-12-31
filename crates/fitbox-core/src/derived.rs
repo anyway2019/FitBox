@@ -1,8 +1,7 @@
-//! Safe registry for future custom derived fields.
-//!
-//! Plugins are intentionally not executable code in this slice. They are
-//! declarative entries that the app can list and later turn into safe, tested
-//! calculators.
+//! Local, declarative scalar fields. Formulas run only through the limited
+//! arithmetic parser used by both the desktop and batch exports.
+mod formula;
+pub use formula::{Formula, FormulaError, MAX_FIELDS};
 
 use std::collections::BTreeMap;
 
@@ -48,7 +47,10 @@ impl DerivedFieldRegistry {
     }
 
     pub fn register(&mut self, field: DerivedFieldSpec) -> bool {
-        if !valid_expression(&field.expression) {
+        if !formula::valid_id(&field.id)
+            || self.fields.contains_key(&field.id)
+            || !valid_expression(&field.expression)
+        {
             return false;
         }
         self.fields.insert(field.id.clone(), field).is_none()
@@ -64,13 +66,7 @@ impl DerivedFieldRegistry {
 }
 
 pub fn valid_expression(expression: &str) -> bool {
-    let trimmed = expression.trim();
-    !trimmed.is_empty()
-        && trimmed.len() <= 160
-        && !trimmed.contains("unsafe")
-        && !trimmed.contains("include")
-        && !trimmed.contains("load")
-        && !trimmed.contains("http")
+    formula::Expr::parse(expression.trim()).is_ok()
 }
 
 #[cfg(test)]

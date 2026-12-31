@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::export::{export_csv, export_gpx, export_json, export_summary, write_new_file};
+use crate::export::{
+    export_csv_with_fields, export_gpx, export_json_with_fields, export_summary, write_new_file,
+};
 use crate::model::Activity;
+use crate::Formula;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReportPackage {
@@ -47,10 +50,30 @@ pub fn write_report_with_snapshot(
     output_dir: &Path,
     snapshot: Option<&[u8]>,
 ) -> Result<ReportPackage, ReportError> {
-    let summary = export_json(activity)?;
-    let csv = export_csv(activity);
+    write_report_with_fields(activity, output_dir, snapshot, &[])
+}
+
+pub fn write_report_with_fields(
+    activity: &Activity,
+    output_dir: &Path,
+    snapshot: Option<&[u8]>,
+    fields: &[Formula],
+) -> Result<ReportPackage, ReportError> {
+    let summary = export_json_with_fields(activity, fields)?;
+    let csv = export_csv_with_fields(activity, fields);
     let gpx = activity.has_gps().then(|| export_gpx(activity));
-    let markdown = build_report_markdown(activity, snapshot.is_some());
+    let mut markdown = build_report_markdown(activity, snapshot.is_some());
+    if !fields.is_empty() {
+        markdown.push_str("\n## Derived fields\n\n");
+        for field in fields {
+            markdown.push_str(&format!(
+                "- `{}` = `{}` {}\n",
+                field.channel_id(),
+                field.expression(),
+                field.unit()
+            ));
+        }
+    }
     if let Some(parent) = output_dir.parent() {
         fs::create_dir_all(parent).map_err(|source| ReportError::CreateDir {
             path: parent.to_path_buf(),

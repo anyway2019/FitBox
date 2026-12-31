@@ -27,6 +27,7 @@ pub const AXIS_HEIGHT: f32 = 22.0;
 #[derive(Clone)]
 pub struct ChartSpec {
     pub series: Series,
+    pub scope_bounds: Option<(f64, f64)>,
     pub x_min: f64,
     pub x_max: f64,
     pub cursor: Option<f64>,
@@ -268,9 +269,26 @@ pub fn paint_chart(spec: &ChartSpec, bounds: Bounds<Pixels>, window: &mut Window
 
     window.paint_quad(fill(plot, spec.colors.plot_background));
 
-    let visible = series::clip_range(&spec.series.points, spec.x_min, spec.x_max);
+    let scoped = spec.series.scoped_points(spec.scope_bounds);
+    let visible = series::clip_range(scoped, spec.x_min, spec.x_max);
     let max_points = (plot_width as usize).clamp(64, 2000);
-    let points = series::downsample(&visible, max_points);
+    // Downsampling across a missing sample could join two unrelated runs.
+    let points = if visible.iter().any(|p| !p.1.is_finite()) {
+        let mut points = Vec::new();
+        for run in visible
+            .split(|p| !p.1.is_finite())
+            .filter(|r| !r.is_empty())
+        {
+            if !points.is_empty() {
+                points.push((run[0].0, f64::NAN));
+            }
+            let budget = (max_points * run.len() / visible.len()).max(4);
+            points.extend(series::downsample(run, budget));
+        }
+        points
+    } else {
+        series::downsample(&visible, max_points)
+    };
     let Some((low, high)) = series::value_range(&points) else {
         draw_text(
             spec.empty_label,
@@ -323,7 +341,7 @@ pub fn paint_chart(spec: &ChartSpec, bounds: Bounds<Pixels>, window: &mut Window
 
     // The series itself: filled area first, then the line on top.
     if points.len() >= 2 {
-        if spec.series.kind == SeriesKind::Area {
+        if spec.series.kind == SeriesKind::Area && points.iter().all(|p| p.1.is_finite()) {
             let mut area = PathBuilder::fill();
             let first_x = x_to_px(&plot, spec.x_min, spec.x_max, points[0].0);
             let last_x = x_to_px(&plot, spec.x_min, spec.x_max, points[points.len() - 1].0);
@@ -341,11 +359,17 @@ pub fn paint_chart(spec: &ChartSpec, bounds: Bounds<Pixels>, window: &mut Window
         }
 
         let mut line = PathBuilder::stroke(px(1.6));
-        for (index, (t, v)) in points.iter().enumerate() {
+        let mut start_run = true;
+        for (t, v) in &points {
+            if !v.is_finite() {
+                start_run = true;
+                continue;
+            }
             let x = x_to_px(&plot, spec.x_min, spec.x_max, *t);
             let y = y_to_px(&plot, y_min, y_max, *v).clamp(top, bottom);
-            if index == 0 {
+            if start_run {
                 line.move_to(point(px(x), px(y)));
+                start_run = false;
             } else {
                 line.line_to(point(px(x), px(y)));
             }
@@ -373,7 +397,7 @@ pub fn paint_chart(spec: &ChartSpec, bounds: Bounds<Pixels>, window: &mut Window
         if cursor >= spec.x_min && cursor <= spec.x_max {
             let x = x_to_px(&plot, spec.x_min, spec.x_max, cursor);
             vline(plot, x, spec.colors.crosshair, window);
-            if let Some(value) = value_at(&spec.series.points, cursor) {
+            if let Some(value) = value_at(scoped, cursor).filter(|v| v.is_finite()) {
                 let y = y_to_px(&plot, y_min, y_max, value).clamp(top, bottom);
                 window.paint_quad(quad(
                     Bounds::new(point(px(x - 4.), px(y - 4.)), size(px(8.), px(8.))),

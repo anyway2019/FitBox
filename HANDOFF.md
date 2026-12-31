@@ -2,7 +2,7 @@
 
 > 最后更新：2026-12-31
 > 工作区：`D:\fork\FitBox`
-> 分支 / 基线：`main` / `55c2e63 docs: clarify v0.1.3 release authorization`
+> 分支 / 基线：`main` / `85a4393 feat: preview FIT trims and safely export selected activity ranges`
 > 本文件是长任务的**唯一持久事实源**。进入新上下文或上下文压缩恢复后，先读 `AGENTS.md` 与本文件，再决定下一步；不要从旧聊天记录猜当前状态。
 
 ---
@@ -44,7 +44,8 @@
 
 ### 1.3 用户指令与历史授权
 
-- 2026-12-31 最新指令“把这版 commit 并 push，然后继续推进 M0.5 的里程碑”。本轮提交、推送范围为 §2.18 的 M0.4 版本。以下是已完成批次的历史授权。
+- 2026-12-31 最新指令“推送然后推送release分支”。将 §2.19 的 M0.5 改动提交并推送到 `origin/main`，再推送到 `origin/release`。本次不打标签、不创建 GitHub Release。
+- 此前的指令“把这版 commit 并 push，然后继续推进 M0.5 的里程碑”已完成 M0.4 的推送，见 §2.19。
 
 - 用户已要求产品方案、原型图、设计稿；交付物已保存到 `docs/`、`design/`，不删除。
 - 用户首轮工程指令：**“直接进入工程实现吧”**；随后要求继续并完成 P0。
@@ -67,7 +68,7 @@
 
 ---
 
-## 2. 状态快照（最新进度见 §2.18）
+## 2. 状态快照（最新进度见 §2.20）
 
 ### 2.1 工作树状态
 
@@ -377,7 +378,22 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - 附加检查：默认 MSVC 未安装 Clippy，GNU 缺 dlltool。按本机 Rust manifest 的 SHA-256 校验对应 MSVC Clippy 并解压到 `target\local-clippy`，通过本地 `cargo-clippy.exe clippy --workspace --all-targets --offline --message-format short`，已有代码仍有 Core 10、App 12 项警告，新增裁剪和导出模块无警告。日志为 `target\local-clippy\lint.txt`，未修改系统工具链。
 - 本版基于 `55c2e63`，用户已授权提交和推送。含新增 `crates/fitbox-core/src/repair.rs` 与 `crates/fitbox-app/src/views/` 下三个文件，不含测试产物，未发版或改动历史 `src/`。
 
-## 3. 当前唯一活动任务：交付 M0.4 第 5 项后继续 M0.5
+### 2.19 M0.4 提交推送与 M0.5 续作（2026-12-31）
+
+- 已按用户要求执行 `git diff --cached --check`、`git commit -m "feat: preview FIT trims and safely export selected activity ranges"`、`git push origin main`。此前已复跑格式、工作区检查、64 项测试、App 和 CLI 构建，均通过。`git ls-remote --heads origin refs/heads/main` 与本地均为 `85a43933fae39f021efa7741476af7efe18380c3`，推送后工作树干净，未发版。
+- M0.5 核查发现 §2.12 只注册公式，§2.15 用原始瓦数和 bpm 直接比较百分比，§2.13 缺报告包和失败退出码。优先推进本地分析和批量报告。云平台仍保持默认关闭。
+- 本地分析工作块涉及 `crates/fitbox-core/src/{derived,derived/formula,channels,export,report,lib}.rs` 和 `tests/derived_fields.rs`。新增受限公式解析和逐条计算，区分开发者数字身份、按运动段计算坡度。缺值、歧义、除零不补 0。CSV 保留逐条值，JSON 记录来源、表达式、单位、样本数和极值，Markdown 附公式。原始 FIT 不写入派生字段。
+- 训练回顾涉及 `crates/fitbox-core/src/{training,metrics,intervals}.rs`。公开 `review_workout` 现在需要第三个参数 `&Athlete`，平均检测置信度改为 `Option<u8>`。使用平均 W / FTP 和平均 bpm / 最大心率比较，保留任一通道命中、70%–135% 时长容差。按轮次与顺序约束重复，记录命中依据、计划之外的区间。自动和手动范围的时间加权均截至末采样，手选不产生原生分圈。
+- 桌面涉及 `crates/fitbox-app/src/{session,chart,i18n,views,views/fields,views/workout,views/export,views/export/output}.rs`。分析页可添加、移除、查看当前活动的派生字段，按分段显示覆盖率、曲线和准星读数，缺测断线。区间页可用三种模板回顾检测结果或图表选区并回跳。多运动先选分段。修正 FTP 不足提示、5/10/20 分钟估算来源及图表边缘借用相邻分段采样的问题。选区 CSV/JSON/报告重算公式。
+- 批处理涉及 `crates/fitbox-cli/{Cargo.toml,src/main.rs,tests/batch.rs}` 和 `Cargo.lock`（测试复用已有 tempfile）。支持重复 `--field`、`--format report --out DIR`、`--help`、`--`，拒绝覆盖，单项失败继续并返回 1，参数错误返回 2。使用说明已写入 `README.md`、`README.en.md`。
+- 分步验证在 PowerShell 加载 `. .\scripts\vsenv.ps1` 后进行。运行了 `cargo test -p fitbox-core --test derived_fields --locked --offline`、`cargo test -p fitbox-cli --offline`、`cargo test -p fitbox-core --locked --offline --quiet` 和工作区验证。桌面与 CLI 证据见 §7.6。当前基线仍为 `85a4393`，M0.5 修改未暂存、未提交、未推送。未改历史 `src/`，未发布 Release。GitHub 推送时提示默认分支有 12 项依赖告警，本任务未进行漏洞核查。
+
+### 2.20 M0.5 提交与分支同步（2026-12-31）
+
+- 用户要求先推送当前版本，再推送 `release` 分支。核对 `git status --short`、`git log -1 --oneline`、`git ls-remote --heads origin`。起点为 `85a4393`，远端仅有 `main`，工作树与 §2.19 一致。范围为 §2.19 的源码、测试、Cargo 配置和中英文说明，以及本交接记录，共 25 个文件。
+- `.github/workflows/release.yml` 只响应 `v*` 标签。本次仅同步分支，保持版本号与既有发布产物不变。
+
+## 3. 当前唯一活动任务：M0.5 · 同步 main 与 release 分支
 
 用户指定的裁剪预览、另存与导出已实现并验证，证据见 §2.18、§7.5。M0.5 以产品方案 §9 和 §2.11–2.15 的已实现范围为起点。
 
@@ -420,8 +436,9 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-1. 单独提交并推送 §2.18 到 origin/main，核对远端提交。
-2. 核对 M0.5 现有最小切片，继续补齐实际使用流程。新开发的功能保持未提交，不发版或清理交付物。
+1. §2.19 本地分析和批量报告实现及验证见 §7.6。下一步继续 M0.5，优先用真实设备的不同采样间隔和多运动文件复核公式与训练回顾，评估公式预设的本地保存与复用。当前公式仅在活动打开期间有效。
+2. §2.14 的可选云导入仍只有默认关闭的连接器元数据，尚未接入或验证实际平台授权和导入。不将当前进度记作 M0.5 全部完成。
+3. 本次分支同步见 §2.20 和 §7.7。后续独立提交、推送、创建 GitHub Release 或清理交付物均按用户新指令执行。
 
 ---
 
@@ -604,6 +621,18 @@ cargo run -p fitbox-core --example make_smoke
 - [x] 最终构建用 `rustc --edition=2021 --extern fitbox_core=…` 编译 `target\fitbox-smoke\trim-1231-223953\verify.rs`，执行同目录的 `verify.exe` 输出到新目录，校验最终增强字段、源文件和拒绝覆盖。跑步 70 条、骑行 95 条、跨段 61 条（2 个 Session），三个副本回读均无 CRC 警告。用 `target\debug\fitbox-cli.exe --format json`、`Import-Csv`、`ConvertFrom-Json` 和 XML 解析核对，骑行 94 秒、777.74 米，CSV 与 GPX 各 95 条，运动类型为 cycling / road。
 - [x] 格式、测试、构建结果见 §2.18。仅验证 Windows 与合成 FIT，第三方软件导入、其它操作系统待验证。
 
+### 7.6 M0.5 本地分析和批量报告
+
+- [x] CLI 用 `target\debug\fitbox-cli.exe --format report --out target\fitbox-smoke\reports-m05-1231-233312 --field 'speed_kmh[km/h]=speed*3.6' --field 'balance=dev(0,0)'` 批处理 ride、run、multisport 三份 smoke FIT。用 `Import-Csv`、`ConvertFrom-Json` 和 `Get-FileHash` 比对全部 6180 条速度换算、来源与有效数量。开发者字段为 0/3600、0/2400、180/180，原始 FIT 的 SHA-256 未变。集成测试覆盖中文路径、坏参数、遇错继续和防覆盖。
+- [x] Windows 隔离活动库实机 PID 41212。分析页添加速度与 30 m 坡度，重复名称被拒，英文界面分别显示 3600 与 3594 个有效值。拖选 12:31–15:34，区间页显示 122.7% FTP、97.2% 最大心率，阈值模板未匹配，VO₂max 由心率命中。点击时间返回分析，导出同一选区的报告到 `target\fitbox-smoke\m05-1231-233332\smoke-ride-trimmed-report`。核对 5 个文件、时长 183 秒、184 条速度与 CLI 对应时间戳和数值一致，坡度 180 条，边缘留空。
+- [x] PID 12580 复测短骑行分段，明确显示 FTP 数据不足，手输 `test_watts[W]=power * 2`，S2 显示 110/110，S1 显示无可用数据。切换骑行文件后 VO₂max 从 8 段中匹配 6 段，合计 21:34。两个测试窗口均已退出。仅使用合成 FIT，真实设备文件与其它操作系统待验证。
+- [x] 最终构建 PID 30232 再验。多运动 S1 配速纵轴为 5′12″–5′57″/km，已排除 S2 骑行的首个点。骑行文件 VO₂max 前 6 段显示心率命中，后 2 段显示超出计划次数或顺序，窗口已退出。
+- [x] PowerShell 加载 `. .\scripts\vsenv.ps1`，`cargo fmt --all`、`cargo fmt --all -- --check`、`cargo check --workspace --locked --offline`、`cargo test --workspace --locked --offline --quiet`、`cargo build -p fitbox-app -p fitbox-cli --locked --offline` 和 `git diff --check` 通过。共 76 项测试（App 3、CLI 4、Core 39 + 4 + 4 + 11 + 10、doctest 1）。使用 §2.18 的本地 MSVC Clippy 运行 `cargo-clippy.exe clippy --workspace --all-targets --offline --message-format short` 通过，仍有 Core 10、App 12 项既有警告，详见 `target\local-clippy\lint.txt`。
+
+### 7.7 M0.5 分支推送验收
+
+- [x] PowerShell 加载 `. .\scripts\vsenv.ps1` 后，复跑 `cargo fmt --all -- --check`、`cargo check --workspace --locked --offline`、`cargo test --workspace --locked --offline --quiet`、`cargo build -p fitbox-app -p fitbox-cli --locked --offline`，均通过，76 项测试全绿。文件清单匹配，`git diff --check` 通过。
+
 ## 8. 长时间任务 / 多次上下文压缩的防丢失方案
 
 这是本项目采用的固定做法，后续每轮继续执行：
@@ -668,4 +697,4 @@ cargo run -p fitbox-core --example make_smoke
 **M0.5 第五片**：训练结构回顾与区间模板已实现、验证并提交为 `e033815`，已 push。
 **项目面板溢出重叠修复**：`feaac20`，归属 M0.4 布局回归，M0.5 加剧；修复内容与验证见 §2.16。
 **发布 v0.1.3**：已推送 tag 并由 CI 发布 GitHub Release（含 Windows 安装包与便携包、Linux deb 与 tar.gz），见 §2.17。
-**当前进度**：M0.4 第 5 项已实现并验证，后续任务见 §3。
+**当前进度**：M0.4 第 5 项已提交并推送为 `85a4393`。M0.5 本地分析、批量报告与分支同步见 §2.19、§2.20 和 §7.7。

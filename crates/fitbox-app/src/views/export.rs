@@ -21,6 +21,7 @@ use output::Output;
 
 pub(super) struct ExportPanel {
     activity: Arc<Activity>,
+    fields: Vec<fitbox_core::Formula>,
     bounds: (f64, f64),
     start: Entity<InputState>,
     end: Entity<InputState>,
@@ -91,6 +92,7 @@ impl AppView {
             return;
         };
         let activity = Arc::clone(&session.activity);
+        let fields = session.formulas.clone();
         let (origin, end) = self
             .current_segment()
             .map(|s| (s.start_t, s.end_t))
@@ -116,6 +118,7 @@ impl AppView {
         };
         self.export = Some(ExportPanel {
             activity,
+            fields,
             bounds,
             start: input(a),
             end: input(b),
@@ -135,6 +138,7 @@ impl AppView {
         }
         let preview = preview.clone();
         let activity = Arc::clone(&panel.activity);
+        let fields = panel.fields.clone();
         let language = self.language;
         let request = panel.start.entity_id();
         panel.status = Status::Saving;
@@ -148,7 +152,7 @@ impl AppView {
                     else {
                         return Status::Ready;
                     };
-                    match kind.write(&path, &activity, &preview) {
+                    match kind.write(&path, &activity, &preview, &fields) {
                         Ok(()) => Status::Saved(path),
                         Err(err) => Status::Failed(path, err),
                     }
@@ -444,6 +448,13 @@ impl ExportPanel {
                     .child(div().flex_1().text_sm().child(detail))
                     .child(save(kind, cx))
             }))
+            .when(!self.fields.is_empty(), |view| {
+                view.child(div().text_xs().text_color(muted).child(tr(
+                lang,
+                "派生字段按所选范围重新计算，仅随 CSV、JSON 与报告包导出。",
+                "Custom fields are recalculated over this range for CSV, JSON and reports only.",
+            )))
+            })
             .child(div().text_xs().text_color(muted).child(tr(
                 lang,
                 "仅保存在本机。分享前请检查定位、时间及传感器数据。",
@@ -590,7 +601,8 @@ mod tests {
         let preview = preview_range(&activity, (150., 259.), "0:15", "1:49").unwrap();
         assert_eq!(preview.kept_records, 95);
         assert_eq!(preview.start_t, 165.);
-        let write = |kind: Output, path: &Path| kind.write(path, &activity, &preview);
+        let fields = ["pulse=heart_rate".parse().unwrap()];
+        let write = |kind: Output, path: &Path| kind.write(path, &activity, &preview, &fields);
         assert_eq!(
             write(Output::Fit, &source).unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
@@ -625,6 +637,10 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&fs::read(report.join("summary.json")).unwrap()).unwrap();
         assert_eq!(json["record_count"], 95);
+        assert_eq!(json["derived_fields"][0]["sample_count"], 94);
+        let csv = fs::read_to_string(report.join("records.csv")).unwrap();
+        assert!(csv.lines().next().unwrap().ends_with("derived:pulse"));
+        assert!(csv.lines().nth(6).unwrap().ends_with(','));
         assert_eq!(
             json["summary"]["distance_m"].as_f64(),
             preview.kept_distance_m

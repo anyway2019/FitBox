@@ -1,6 +1,6 @@
 //! Workout structure review and interval templates.
 
-use crate::intervals::Interval;
+use crate::{intervals::Interval, metrics::Athlete};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkoutStep {
@@ -28,7 +28,22 @@ pub struct WorkoutReview {
     pub total_intervals: usize,
     pub matched_intervals: usize,
     pub matched_duration_s: f64,
-    pub average_confidence: u8,
+    /// Detector confidence, absent when there are no automatic intervals.
+    pub average_confidence: Option<u8>,
+    /// In the same order as the supplied intervals, including unmatched ones.
+    pub evidence: Vec<WorkoutEvidence>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkoutEvidence {
+    pub power_ratio: Option<f64>,
+    pub hr_ratio: Option<f64>,
+    pub step_index: Option<usize>,
+    pub power_matched: bool,
+    pub hr_matched: bool,
+    /// The duration and intensity fit, but the step has no occurrence left
+    /// in the remaining plan.
+    pub outside_plan: bool,
 }
 
 pub fn builtin_templates() -> Vec<IntervalTemplate> {
@@ -99,53 +114,83 @@ pub fn template_by_id(id: &str) -> Option<IntervalTemplate> {
         .find(|template| template.id == id)
 }
 
-pub fn review_workout(template: &IntervalTemplate, intervals: &[Interval]) -> WorkoutReview {
-    let mut matched_intervals = 0usize;
-    let mut matched_duration_s = 0.0;
-    let mut confidence_sum = 0u32;
-    for interval in intervals {
-        confidence_sum += interval.confidence as u32;
-        if matches_any_step(template, interval) {
-            matched_intervals += 1;
-            matched_duration_s += interval.duration.max(0.0);
-        }
-    }
-    WorkoutReview {
+/// Match chronological intervals using absolute watts/bpm and the athlete's
+/// thresholds. Repeats are interleaved (work, recovery, work, ...). A missing
+/// step may be skipped, but a later interval cannot claim an earlier slot.
+pub fn review_workout(
+    template: &IntervalTemplate,
+    intervals: &[Interval],
+    athlete: &Athlete,
+) -> WorkoutReview {
+    let mut review = WorkoutReview {
         template_id: template.id.clone(),
         total_intervals: intervals.len(),
-        matched_intervals,
-        matched_duration_s,
-        average_confidence: if intervals.is_empty() {
-            0
-        } else {
-            (confidence_sum / intervals.len() as u32).min(100) as u8
-        },
+        matched_intervals: 0,
+        matched_duration_s: 0.,
+        average_confidence: None,
+        evidence: Vec::with_capacity(intervals.len()),
+    };
+    let mut confidence_sum = 0usize;
+    let mut automatic = 0;
+    let (mut round, mut next) = (0usize, 0usize);
+    for interval in intervals {
+        if interval.automatic {
+            automatic += 1;
+            confidence_sum += usize::from(interval.confidence.min(100));
+        }
+        let power_ratio = ratio(interval.avg_power, athlete.ftp);
+        let hr_ratio = ratio(interval.avg_heart_rate, athlete.max_hr);
+        let mut evidence = WorkoutEvidence {
+            power_ratio,
+            hr_ratio,
+            step_index: None,
+            power_matched: false,
+            hr_matched: false,
+            outside_plan: false,
+        };
+        // Try the rest of this round, then the next occurrence of earlier steps.
+        // Later rounds have identical targets and cannot add any candidates.
+        for i in (next..template.steps.len()).chain(0..next) {
+            let step = &template.steps[i];
+            if !step.duration_s.is_finite()
+                || step.duration_s <= 0.
+                || !(step.duration_s * 0.70..=step.duration_s * 1.35).contains(&interval.duration)
+            {
+                continue;
+            }
+            let power = in_target(power_ratio, step.target_power_low, step.target_power_high);
+            let hr = in_target(hr_ratio, step.target_hr_low, step.target_hr_high);
+            if !power && !hr {
+                continue;
+            }
+            let occurrence = round + usize::from(i < next);
+            if occurrence >= step.repeat {
+                evidence.outside_plan = true;
+                continue;
+            }
+            round = occurrence;
+            next = i + 1;
+            evidence.step_index = Some(i);
+            evidence.power_matched = power;
+            evidence.hr_matched = hr;
+            evidence.outside_plan = false;
+            review.matched_intervals += 1;
+            review.matched_duration_s += interval.duration;
+            break;
+        }
+        review.evidence.push(evidence);
     }
+    review.average_confidence = confidence_sum.checked_div(automatic).map(|mean| mean as u8);
+    review
 }
 
-fn matches_any_step(template: &IntervalTemplate, interval: &Interval) -> bool {
-    template
-        .steps
-        .iter()
-        .any(|step| matches_step(step, interval))
+fn ratio(value: Option<f64>, threshold: Option<f64>) -> Option<f64> {
+    let ratio = value? / threshold.filter(|x| x.is_finite() && *x > 0.)?;
+    ratio.is_finite().then_some(ratio)
 }
 
-fn matches_step(step: &WorkoutStep, interval: &Interval) -> bool {
-    let duration_ok =
-        interval.duration >= step.duration_s * 0.70 && interval.duration <= step.duration_s * 1.35;
-    let power_ok = match (step.target_power_low, step.target_power_high) {
-        (Some(low), Some(high)) => interval
-            .avg_power
-            .is_some_and(|value| value >= low && value <= high),
-        _ => true,
-    };
-    let hr_ok = match (step.target_hr_low, step.target_hr_high) {
-        (Some(low), Some(high)) => interval
-            .avg_heart_rate
-            .is_some_and(|value| value >= low && value <= high),
-        _ => true,
-    };
-    duration_ok && (power_ok || hr_ok)
+fn in_target(value: Option<f64>, low: Option<f64>, high: Option<f64>) -> bool {
+    matches!((value,low,high),(Some(v),Some(lo),Some(hi)) if (lo..=hi).contains(&v))
 }
 
 #[cfg(test)]
@@ -183,15 +228,102 @@ mod tests {
         assert!(template_by_id("unknown").is_none());
     }
 
+    fn athlete() -> Athlete {
+        use crate::metrics::ValueSource::User;
+        Athlete {
+            ftp: Some(250.),
+            max_hr: Some(200.),
+            ftp_source: User,
+            max_hr_source: User,
+            rest_hr: None,
+        }
+    }
+
     #[test]
-    fn review_matches_threshold_interval() {
-        let template = template_by_id("threshold").expect("template");
-        let intervals = vec![interval(8.0 * 60.0, 1.0)];
+    fn chart_selection_uses_elapsed_weights_and_excludes_time_past_the_last_record() {
+        let mut a = crate::parse_activity(
+            "range.fit".into(),
+            &crate::synth::sample_file(Default::default()),
+        )
+        .unwrap();
+        a.records.truncate(5);
+        for (r, (t, p)) in
+            a.records
+                .iter_mut()
+                .zip([(0., 900.), (1., 100.), (3., 200.), (9., 999.), (18., 999.)])
+        {
+            r.t = t;
+            r.power = Some(p);
+            r.heart_rate = None;
+        }
+        let interval = crate::intervals::selected_interval(&a.records, (0.5, 9.)).unwrap();
+        assert_eq!(interval.duration, 8.);
+        assert_eq!(interval.avg_power, Some(175.));
+        assert_eq!(
+            crate::intervals::interval_stats(&a.records, &interval).avg_power,
+            interval.avg_power
+        );
+        assert_eq!(interval.avg_heart_rate, None);
+        assert!(!interval.automatic);
+        assert!(crate::intervals::selected_interval(&a.records, (3., 8.)).is_none());
+        assert!(crate::intervals::selected_interval(&a.records, (9., 1.)).is_none());
+    }
 
-        let review = review_workout(&template, &intervals);
+    #[test]
+    fn review_uses_physical_units_and_identifies_the_matched_channel() {
+        let template = template_by_id("threshold").unwrap();
+        let mut hr = interval(180., 0.);
+        hr.avg_power = None;
+        hr.avg_heart_rate = Some(130.);
+        let review = review_workout(
+            &template,
+            &[interval(480., 250.), hr, interval(480., 1.)],
+            &athlete(),
+        );
+        assert_eq!(review.matched_intervals, 2);
+        assert_eq!(review.matched_duration_s, 660.);
+        assert_eq!(review.average_confidence, Some(80));
+        assert_eq!(review.evidence[0].power_ratio, Some(1.));
+        assert!(review.evidence[0].power_matched);
+        assert_eq!(review.evidence[1].power_ratio, None);
+        assert!(review.evidence[1].hr_matched);
+        assert_eq!(review.evidence[1].step_index, Some(1));
+        assert_eq!(review.evidence[2].step_index, None);
+    }
 
-        assert_eq!(review.matched_intervals, 1);
-        assert_eq!(review.matched_duration_s, 480.0);
-        assert_eq!(review.average_confidence, 80);
+    #[test]
+    fn unavailable_targets_and_thresholds_cannot_create_matches() {
+        let mut template = template_by_id("tempo").unwrap();
+        template.steps[0].target_hr_low = None;
+        let mut data = interval(1200., 200.);
+        data.avg_heart_rate = Some(160.);
+        data.automatic = false;
+        for ftp in [None, Some(0.), Some(f64::NAN), Some(f64::INFINITY)] {
+            let review = review_workout(
+                &template,
+                std::slice::from_ref(&data),
+                &Athlete { ftp, ..athlete() },
+            );
+            assert_eq!(review.matched_intervals, 0);
+            assert_eq!(review.evidence[0].power_ratio, None);
+            assert_eq!(review.average_confidence, None);
+        }
+        assert_eq!(
+            review_workout(&template, &[interval(60., 200.)], &athlete()).matched_intervals,
+            0
+        );
+    }
+
+    #[test]
+    fn order_and_repeat_limits_are_respected_when_recoveries_are_missing() {
+        let template = template_by_id("threshold").unwrap();
+        let mut data = vec![interval(480., 245.); 4];
+        data.push(interval(180., 150.));
+        let review = review_workout(&template, &data, &athlete());
+        assert_eq!(review.matched_intervals, 3);
+        assert_eq!(review.matched_duration_s, 1440.);
+        assert!(review.evidence[4].step_index.is_none());
+        assert!(review.evidence[3].outside_plan);
+        assert!(review.evidence[4].outside_plan);
     }
 }
