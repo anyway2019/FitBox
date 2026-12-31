@@ -1,8 +1,8 @@
 # FitBox 工程交接与上下文锚点
 
-> 最后更新：2026-12-31
+> 最后更新：2027-01-01
 > 工作区：`D:\fork\FitBox`
-> 分支 / 发版基线：`main`、`release` / `bb2aea9`，功能提交 `431efbc`。本次发布 v0.1.4，见 §2.21。
+> 分支 / 发版基线：`release` / `8a11bc5`（v0.1.4），功能提交 `431efbc`。发版后交接记录只同步 `main`，见 §2.21。
 > 本文件是长任务的**唯一持久事实源**。进入新上下文或上下文压缩恢复后，先读 `AGENTS.md` 与本文件，再决定下一步；不要从旧聊天记录猜当前状态。
 
 ---
@@ -29,7 +29,7 @@
 - 默认中文，支持英文切换；保留中文 README 默认、英文 README 链接。
 - 地图使用无需 API Key 的公共瓦片源；网络失败时可降级，不出现付费 Key 水印。
 
-### 1.2 当前阶段目标（M0.4 第 5 项交付后继续 Milestone 0.5 · Moat）
+### 1.2 当前阶段目标（v0.1.4 已发布，后续 Milestone 0.5 · Moat）
 
 2026-12-31 用户确认“接着完成 M0.4 的裁剪预览、另存与导出”，验收见 §7.5。接着要求提交并推送这版，继续推进 M0.5。下列 M0.4 清单为历史背景。
 
@@ -395,13 +395,16 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - `.github/workflows/release.yml` 只响应 `v*` 标签。本次仅同步分支，保持版本号与既有发布产物不变。
 - 已执行 `git diff --cached --check`、`git commit -m "feat: add derived channels, workout review and batch reports"`，功能提交为 `431efbcfab8a08955d01b8c41ae23d10a9f1b10d`。先执行 `git push --no-follow-tags origin refs/heads/main:refs/heads/main`，再执行 `git push --no-follow-tags origin refs/heads/main:refs/heads/release`，两个分支已同步，未强推。随后的交接提交只更新 `HANDOFF.md`，同步到相同的两个分支。
 
-### 2.21 发布 v0.1.4 与 release 分支打包
+### 2.21 发布 v0.1.4 与 release 分支打包（2026-12-31 至 2027-01-01）
 
 - 从 `bb2aea9` 开始，`Cargo.toml` 和 `Cargo.lock` 三个工作区包改为 0.1.4，`CHANGELOG.md` 新增本版说明。`README.md`、`README.en.md` 同步发版方法。
 - `.github/workflows/release.yml` 仅由推送 `release` 触发，读取 Cargo 版本并传给各平台，仅发布作业有写权限。旧 macos-14 运行器不受支持，切换为 macos-latest。发布等待所有构建结束，Windows 和 Linux 必需，macOS 可选。
 - `scripts/release-info.ps1` 解析标签实际提交和本版变更记录。新版本自动使用 `vX.Y.Z`，同版本不同提交生成 `vX.Y.Z-build.<短哈希>` 预发布版，保护已发布的标签和产物。
+- `git diff --cached --check` 通过，执行 `git commit -m "chore: release v0.1.4 and package on release branch pushes"`、`git tag -a v0.1.4 -m "FitBox v0.1.4"`，用 `git push --atomic --no-follow-tags origin refs/heads/main:refs/heads/main refs/heads/main:refs/heads/release refs/tags/v0.1.4:refs/tags/v0.1.4` 一次推送。使用 `git fetch --no-tags origin refs/heads/release:refs/heads/release` 快进本地 release。
 
-## 3. 当前唯一活动任务：发布 v0.1.4 并验证 release 分支自动打包
+- [FitBox v0.1.4](https://github.com/anyway2019/FitBox/releases/tag/v0.1.4) 已正式发布，UTC 时间 2026-12-31 16:07:28，本机时间 2027-01-01 00:07:28。CI 运行 `52994191728` 全部成功，三种系统共 5 个文件。版本提交和 release 分支保留在 `8a11bc5`，仅 main 追加本次验收记录，避免再触发打包。
+
+## 3. 当前唯一活动任务：v0.1.4 发布和分支触发验收已完成，等待新指令
 
 用户指定的裁剪预览、另存与导出已实现并验证，证据见 §2.18、§7.5。M0.5 以产品方案 §9 和 §2.11–2.15 的已实现范围为起点。
 
@@ -444,7 +447,7 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-本次发布先核对 §7.8，验证标签、CI、Release 正文和安装包。发布后交接记录只同步到 `main`，避免重复触发打包。以下 M0.5 后续事项留待新指令。
+本次发布验收见 §7.8。以后每次向 `release` 分支推送都会自动打包和发布，只有 `main` 或标签变更不会启动发布作业。下次正式发版先更新工作区版本、锁文件和 CHANGELOG。以下 M0.5 后续事项留待新指令。
 
 1. §2.19 本地分析和批量报告实现及验证见 §7.6。下一步继续 M0.5，优先用真实设备的不同采样间隔和多运动文件复核公式与训练回顾，评估公式预设的本地保存与复用。当前公式仅在活动打开期间有效。
 2. §2.14 的可选云导入仍只有默认关闭的连接器元数据，尚未接入或验证实际平台授权和导入。不将当前进度记作 M0.5 全部完成。
@@ -648,7 +651,11 @@ cargo run -p fitbox-core --example make_smoke
 
 - [x] PowerShell 加载 `. .\scripts\vsenv.ps1` 后 `cargo fmt --all -- --check`、`cargo check --workspace --locked --offline`、`cargo test --workspace --locked --offline --quiet`、`cargo build --release --locked --offline -p fitbox-app -p fitbox-cli` 通过，共 76 项测试。Windows 程序 ProductVersion 和 FileVersion 均为 0.1.4，CLI 骑行样本汇总 27.14 km、59:59、188 m。
 - [x] `go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 .github/workflows/release.yml` 通过。用 `cargo metadata --locked --no-deps --format-version 1` 核对版本，在 target 隔离目录执行发布脚本，验证新标签、已有附注标签、同版不同提交和仅提取当前版本的正文。
-- [ ] 远端标签、分支触发、安装包与正式发布结果待核验。
+- [x] `git ls-remote` 确认两个远端分支与附注标签 v0.1.4 的实际提交都是 `8a11bc52133269c47753d8b0fa406df337dcc1ea`。本地复验已有标签，本版选择正式发布。Release CLI 复验 3 份样本的 6180 条记录，输出位于 `target\fitbox-smoke\reports-v014-1231-235229`，原始文件哈希未变。
+- [x] 查询该提交的 GitHub Actions push 记录只有 [52994191728](https://github.com/anyway2019/FitBox/actions/runs/52994191728)，`gh run view` 确认事件为 push，分支为 release，版本读取成功。
+- [x] `gh run view 52994191728` 返回 completed / success，version、windows、linux、macos、release 全部成功。`gh release view v0.1.4` 确认目标为 `8a11bc5`、非草稿、非预发布，正文与 CHANGELOG 中 0.1.4 条目一致。`gh release view` 确认最新版本为 v0.1.4。
+- [x] 用 `gh release download v0.1.4` 下载到 `target\release-checks\v0.1.4`。Windows x86_64 安装包与便携 ZIP、Linux x86_64 tar.gz 与 amd64 DEB、macOS arm64 DMG 的大小及 `Get-FileHash -Algorithm SHA256` 全部与 GitHub 资产元数据一致。ZIP 内程序版本 0.1.4，`tar.exe` 核对 Linux 可执行文件和 DEB control 的版本 0.1.4，DMG 尾标识为 koly。
+- [x] `Get-AuthenticodeSignature` 显示 Windows 安装包及便携程序均为 NotSigned。本轮未更改证书或签名配置。没有在实际系统上安装这 5 个发布包，跨平台安装及运行待验证。
 
 ## 8. 长时间任务 / 多次上下文压缩的防丢失方案
 
@@ -714,4 +721,4 @@ cargo run -p fitbox-core --example make_smoke
 **M0.5 第五片**：训练结构回顾与区间模板已实现、验证并提交为 `e033815`，已 push。
 **项目面板溢出重叠修复**：`feaac20`，归属 M0.4 布局回归，M0.5 加剧；修复内容与验证见 §2.16。
 **发布 v0.1.3**：已推送 tag 并由 CI 发布 GitHub Release（含 Windows 安装包与便携包、Linux deb 与 tar.gz），见 §2.17。
-**当前进度**：M0.4 第 5 项已提交并推送为 `85a4393`。M0.5 本地分析、批量报告与分支同步见 §2.19、§2.20 和 §7.7。
+**当前进度**：v0.1.4 已发布，发布基线为 `8a11bc5`。后续只在准备打包时推送 `release` 分支，详见 §2.21、§7.8。
