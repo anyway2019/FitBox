@@ -92,7 +92,7 @@ fn print_or_write(
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| "activity".to_string());
         let output = dir.join(format!("{stem}.{extension}"));
-        if let Err(error) = fs::write(&output, content) {
+        if let Err(error) = fitbox_core::write_new_file(&output, content.as_bytes()) {
             eprintln!("could not write {}: {error}", output.display());
         }
     } else {

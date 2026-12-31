@@ -1681,7 +1681,10 @@ dependencies = [
  "fitbox-core",
  "gpui-kit",
  "image",
+ "resvg",
  "rfd",
+ "serde_json",
+ "tempfile",
  "winres",
 ]
 
@@ -1700,6 +1703,7 @@ dependencies = [
  "fitparser",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "ureq",
 ]

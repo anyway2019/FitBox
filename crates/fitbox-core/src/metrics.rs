@@ -507,11 +507,18 @@ pub fn auto_lap_ranges(records: &[Record], every_m: f64) -> Vec<(usize, usize)> 
 
 /// Fill cumulative distance from GPS positions when the device omitted it.
 pub fn fill_distance_from_gps(records: &mut [Record]) {
-    if records.iter().any(|r| r.distance.is_some()) {
+    if records.iter().any(|r| r.distance.is_some())
+        || !records
+            .windows(2)
+            .any(|pair| pair.iter().all(Record::has_position))
+    {
         return;
     }
     let mut total = 0.0;
     for i in 0..records.len() {
+        if !records[i].has_position() {
+            continue;
+        }
         if i > 0 {
             if let (Some(lat1), Some(lon1), Some(lat2), Some(lon2)) = (
                 records[i - 1].lat,
@@ -543,7 +550,7 @@ pub fn fill_speed_from_distance(records: &mut [Record]) {
             records[i].speed = Some(((d1 - d0) / dt).max(0.0));
         }
     }
-    if records.len() > 1 && records[0].speed.is_none() {
+    if records.len() > 1 && records[0].distance.is_some() && records[0].speed.is_none() {
         records[0].speed = records[1].speed;
     }
 }

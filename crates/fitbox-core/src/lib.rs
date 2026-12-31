@@ -24,6 +24,7 @@ pub mod metrics;
 pub mod model;
 pub mod parse;
 pub mod presets;
+pub mod repair;
 pub mod report;
 pub mod routes;
 pub mod series;
@@ -40,7 +41,9 @@ pub use compare::{
 };
 pub use connectors::{available_connectors, token_is_local_only, CloudProvider, Connector};
 pub use derived::{valid_expression, DerivedFieldKind, DerivedFieldRegistry, DerivedFieldSpec};
-pub use export::{export_csv, export_gpx, export_json, repair_preview, ExportError, RepairPreview};
+pub use export::{
+    export_csv, export_gpx, export_json, repair_preview, write_new_file, ExportError, RepairPreview,
+};
 pub use intervals::{apply_edits, detect_intervals, Interval, IntervalEdit, IntervalSource};
 pub use library::{
     default_library_path, equipment_usage, load_library, save_library, upsert_activity,
@@ -52,6 +55,7 @@ pub use model::{
 };
 pub use parse::{load_activity, parse_activity, ParseError};
 pub use presets::{layout_presets, LayoutPreset, WorkspacePreset};
+pub use repair::{activity_for_range, trim_preview, trim_to_fit, RepairError, TrimPreview};
 pub use report::{write_report_package, ReportError, ReportPackage};
 pub use routes::{detect_climbs, repeated_routes, route_signature, Climb, RepeatedRoute};
 pub use training::{

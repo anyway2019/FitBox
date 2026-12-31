@@ -1,5 +1,7 @@
 //! The application window: activity list, tabs, and every analysis panel.
 
+mod export;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -122,6 +124,7 @@ pub struct AppView {
     search_query: String,
     /// Whether the project panel shows the M0.4/M0.5 status cards.
     project_status_expanded: bool,
+    export: Option<export::ExportPanel>,
 }
 
 impl AppView {
@@ -166,6 +169,7 @@ impl AppView {
             search_input: None,
             search_query: String::new(),
             project_status_expanded: false,
+            export: None,
         };
         let startup_paths = if files.is_empty() {
             view.library_index
@@ -269,6 +273,7 @@ impl AppView {
         let duration = session.duration;
         self.sessions.push(session);
         self.selected = Some(self.sessions.len() - 1);
+        self.export = None;
         self.scope = None;
         self.cursor = None;
         self.range = (0.0, duration.max(1.0));
@@ -318,6 +323,7 @@ impl AppView {
         };
         let duration = session.duration;
         self.selected = Some(index);
+        self.export = None;
         self.scope = None;
         self.cursor = None;
         self.range = (0.0, duration.max(1.0));
@@ -343,7 +349,7 @@ impl AppView {
             .unwrap_or(0.0)
     }
 
-    fn select_scope(&mut self, scope: Option<usize>, cx: &mut Context<Self>) {
+    fn select_scope(&mut self, scope: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.current() else {
             return;
         };
@@ -355,6 +361,9 @@ impl AppView {
             .unwrap_or((0.0, session.duration));
         self.scope = scope;
         self.range = (start, end.max(start + 1.0));
+        if self.export.is_some() {
+            self.open_export(window, cx);
+        }
         self.cursor = None;
         self.selection = None;
         self.dragging = false;
@@ -3219,7 +3228,11 @@ impl AppView {
                         .w_full()
                         .flex_wrap()
                         .gap_2()
-                        .children(issue_pills),
+                        .children(issue_pills)
+                        .child(Button::new("health-export")
+                            .small().outline()
+                            .label(i18n::tr(language, "裁剪与另存", "Trim and save as"))
+                            .on_click(cx.listener(|this, _, window, cx| this.open_export(window, cx)))),
                 )
             })
             .child(
@@ -3480,8 +3493,7 @@ impl AppView {
                     .into_any_element(),
             )
         };
-        let export_card = self.current().map(|session| {
-            let preview = fitbox_core::repair_preview(&session.activity);
+        let export_card = self.current().map(|_| {
             v_flex()
                 .w_full()
                 .gap_1()
@@ -3507,18 +3519,19 @@ impl AppView {
                 )
                 .child(div().text_xs().child(i18n::tr(
                     language,
-                    "JSON · CSV · GPX · 报告包",
-                    "JSON · CSV · GPX · Report package",
+                    "JSON · CSV · GPX · PNG · 报告包",
+                    "JSON · CSV · GPX · PNG · Report",
                 )))
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(if preview.issues.is_empty() {
-                            i18n::tr(language, "未发现待修复问题", "No repair issues found")
-                        } else {
-                            i18n::tr(language, "修复预览可用", "Repair preview available")
-                        }),
+                    Button::new("project-export")
+                        .small()
+                        .outline()
+                        .label(i18n::tr(
+                            language,
+                            "裁剪预览与导出",
+                            "Trim preview and export",
+                        ))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_export(window, cx))),
                 )
                 .into_any_element()
         });
@@ -4082,7 +4095,7 @@ impl AppView {
             .bg(cx.theme().tab_bar)
             .children(Tab::ALL.iter().enumerate().map(|(index, tab)| {
                 let tab = *tab;
-                let selected = tab == self.tab;
+                let selected = self.export.is_none() && tab == self.tab;
                 div()
                     .id(("tab", index))
                     .role(Role::Button)
@@ -4105,6 +4118,7 @@ impl AppView {
                     })
                     .child(tab.label(self.language))
                     .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        this.export = None;
                         this.tab = tab;
                         cx.notify();
                     }))
@@ -4139,9 +4153,9 @@ impl AppView {
                 muted
             })
             .child(i18n::tr(language, "全部", "All"))
-            .on_click(
-                cx.listener(|this, _event: &ClickEvent, _window, cx| this.select_scope(None, cx)),
-            )
+            .on_click(cx.listener(|this, _event: &ClickEvent, window, cx| {
+                this.select_scope(None, window, cx)
+            }))
             .into_any_element()];
         for segment in &session.segments {
             let index = segment.index;
@@ -4179,8 +4193,8 @@ impl AppView {
                         muted
                     })
                     .child(label)
-                    .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
-                        this.select_scope(Some(index), cx)
+                    .on_click(cx.listener(move |this, _event: &ClickEvent, window, cx| {
+                        this.select_scope(Some(index), window, cx)
                     }))
                     .into_any_element(),
             );
@@ -4247,7 +4261,7 @@ impl AppView {
                 h_flex()
                     .items_center()
                     .gap_2()
-                    .when(zoomed, |this| {
+                    .when(zoomed && self.export.is_none(), |this| {
                         this.child(
                             Button::new("reset-zoom-header")
                                 .label(i18n::tr(self.language, "重置缩放", "Reset zoom"))
@@ -4275,7 +4289,25 @@ impl AppView {
                                 this.language = this.language.toggle();
                                 cx.notify();
                             })),
-                    ),
+                    )
+                    .when(self.current().is_some(), |row| {
+                        row.child(
+                            Button::new("export-toggle")
+                                .small()
+                                .outline()
+                                .label(if self.export.is_some() {
+                                    i18n::tr(self.language, "返回", "Back")
+                                } else {
+                                    i18n::tr(self.language, "导出", "Export")
+                                })
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.export.take().is_none() {
+                                        this.open_export(window, cx);
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -5077,6 +5109,8 @@ impl AppView {
     fn main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let content = if self.current().is_none() {
             self.empty_state(cx)
+        } else if let Some(panel) = &self.export {
+            panel.render(self.language, cx)
         } else {
             match self.tab {
                 Tab::Overview => self.overview(cx),
@@ -5223,7 +5257,9 @@ fn signed_percent(value: f64) -> String {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_search_input(window, cx);
-        self.request_map_tiles(cx);
+        if self.export.is_none() {
+            self.request_map_tiles(cx);
+        }
         v_flex()
             .size_full()
             .min_h_0()

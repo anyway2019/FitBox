@@ -1,16 +1,32 @@
 //! Read-only exports and repair previews.
 //!
-//! FitBox never rewrites the source FIT file. This module creates sidecar
-//! outputs (JSON, CSV, GPX) and reports issues that a future safe-copy repair
-//! workflow could preview without modifying the original.
+//! FitBox never rewrites the source FIT file. Save completed output beside
+//! the destination and publish only when the requested name is still free.
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::io::{self, Write as _};
+use std::path::Path;
 
 use serde_json::json;
 use thiserror::Error;
 
 use crate::metrics::{self, Athlete};
-use crate::model::Activity;
+use crate::model::{Activity, DeveloperSample};
+
+/// Never truncate an existing file, even if the file chooser confirmed a
+/// replacement, the name aliases the source, or another writer wins the race.
+pub fn write_new_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(contents)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist_noclobber(path).map_err(|e| e.error)?;
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RepairPreview {
@@ -47,26 +63,88 @@ pub fn repair_preview(activity: &Activity) -> RepairPreview {
     }
 }
 
-pub fn export_json(activity: &Activity) -> Result<String, ExportError> {
+/// The UI summary uses numeric placeholders for several totals. Export only
+/// totals with evidence, and never substitute the final sport's totals for
+/// those of a multisport activity.
+pub(crate) struct ExportSummary {
+    pub stats: metrics::Summary,
+    pub distance: Option<f64>,
+    pub moving: Option<f64>,
+    pub ascent: Option<f64>,
+    pub descent: Option<f64>,
+    pub ftp_source: Option<&'static str>,
+}
+
+pub(crate) fn export_summary(activity: &Activity) -> ExportSummary {
+    let records = &activity.records;
+    let session = match activity.sessions.as_slice() {
+        [] => activity.session.as_ref(),
+        [session] => Some(session),
+        _ => None,
+    };
     let athlete = Athlete::from_activity(activity);
-    let summary = metrics::summarize(activity, &athlete);
+    let stats = metrics::summarize_slice(records, session, &athlete);
+    let has_altitude = records.iter().filter_map(|r| r.altitude).nth(1).is_some();
+    let has_motion = records.windows(2).any(|pair| {
+        let [a, b] = [&pair[0], &pair[1]];
+        b.t > a.t
+            && (a.speed.is_some() || b.speed.is_some() || a.distance.zip(b.distance).is_some())
+    });
+    ExportSummary {
+        distance: crate::repair::distance_span(records).or_else(|| session?.total_distance),
+        moving: has_motion
+            .then_some(stats.moving_time)
+            .or_else(|| session?.total_timer_time),
+        ascent: session
+            .and_then(|s| s.total_ascent)
+            .or_else(|| has_altitude.then_some(stats.ascent)),
+        descent: session
+            .and_then(|s| s.total_descent)
+            .or_else(|| has_altitude.then_some(stats.descent)),
+        ftp_source: athlete.ftp.map(|_| match athlete.ftp_source {
+            metrics::ValueSource::FromFile => "Native",
+            metrics::ValueSource::Estimated => "Estimated",
+            metrics::ValueSource::User => "User",
+        }),
+        stats,
+    }
+}
+
+pub fn export_json(activity: &Activity) -> Result<String, ExportError> {
+    let export = export_summary(activity);
+    let summary = &export.stats;
     let value = json!({
         "file_name": activity.file_name,
         "file_size": activity.file_size,
-        "sport": activity.sport_name,
-        "sub_sport": activity.sub_sport,
+        "sport": if activity.sessions.len() > 1 { "multisport" } else { &activity.sport_name },
+        "sub_sport": match activity.sessions.as_slice() {
+            [session] => session.sub_sport.as_ref().or(activity.sub_sport.as_ref()),
+            [] => activity.sub_sport.as_ref(),
+            _ => None,
+        },
         "start_time": activity.start_time.map(|time| time.to_rfc3339()),
         "device_name": activity.device_name,
         "manufacturer": activity.manufacturer,
         "record_count": activity.records.len(),
         "lap_count": activity.laps.len(),
         "session_count": activity.sessions.len(),
+        "sessions": activity.sessions.iter().map(|s| json!({
+            "sport": s.sport, "sub_sport": s.sub_sport,
+            "start_s": s.start_t, "end_s": s.end_t,
+            "record_count": s.record_end.saturating_sub(s.record_start),
+        })).collect::<Vec<_>>(),
+        "sources": {
+            "distance": export.distance.map(|_| if activity.distance_derived_from_gps { "Derived" } else { "Native" }),
+            "speed": activity.records.iter().any(|r| r.speed.is_some()).then_some(if activity.speed_derived_from_distance { "Derived" } else { "Native" }),
+            "ftp": export.ftp_source,
+            "normalized_power": summary.normalized_power.map(|_| "Derived"),
+        },
         "summary": {
-            "distance_m": summary.distance,
-            "moving_time_s": summary.moving_time,
-            "elapsed_time_s": summary.elapsed_time,
-            "ascent_m": summary.ascent,
-            "descent_m": summary.descent,
+            "distance_m": export.distance,
+            "moving_time_s": export.moving,
+            "elapsed_time_s": (!activity.records.is_empty()).then_some(summary.elapsed_time),
+            "ascent_m": export.ascent,
+            "descent_m": export.descent,
             "avg_power_w": summary.avg_power,
             "max_power_w": summary.max_power,
             "normalized_power_w": summary.normalized_power,
@@ -81,12 +159,36 @@ pub fn export_json(activity: &Activity) -> Result<String, ExportError> {
     serde_json::to_string_pretty(&value).map_err(ExportError::Json)
 }
 
+fn developer_key(s: &DeveloperSample) -> (Option<u8>, Option<u8>, &str) {
+    (
+        s.developer_data_index,
+        s.field_definition_number,
+        s.name.as_str(),
+    )
+}
+
 pub fn export_csv(activity: &Activity) -> String {
     let mut out = String::from(
-        "t,timestamp,lat,lon,distance_m,speed_ms,altitude_m,heart_rate_bpm,power_w,cadence_rpm,temperature_c\n",
+        "t,timestamp,lat,lon,distance_m,speed_ms,altitude_m,heart_rate_bpm,power_w,cadence_rpm,temperature_c",
     );
+    let developer: BTreeSet<_> = activity
+        .records
+        .iter()
+        .flat_map(|r| r.developer_fields.iter().map(developer_key))
+        .collect();
+    let id = |code: Option<u8>| code.map(|v| v.to_string()).unwrap_or_default();
+    for &(index, field, name) in &developer {
+        let _ = write!(
+            out,
+            ",\"dev:{}:{}:{}\"",
+            id(index),
+            id(field),
+            name.replace('"', "\"\"")
+        );
+    }
+    out.push('\n');
     for record in &activity.records {
-        let _ = writeln!(
+        let _ = write!(
             out,
             "{},{},{},{},{},{},{},{},{},{},{}",
             record.t,
@@ -101,6 +203,16 @@ pub fn export_csv(activity: &Activity) -> String {
             optional(record.cadence),
             optional(record.temperature),
         );
+        // Keep HRV on its independent timeline. Only record samples belong here.
+        for &key in &developer {
+            let sample = record
+                .developer_fields
+                .iter()
+                .find(|s| developer_key(s) == key);
+            out.push(',');
+            out.push_str(&optional(sample.map(|s| s.value)));
+        }
+        out.push('\n');
     }
     out
 }
@@ -115,11 +227,28 @@ pub fn export_gpx(activity: &Activity) -> String {
     out.push_str("    <name>");
     out.push_str(&xml_escape(&activity.file_name));
     out.push_str("</name>\n");
-    out.push_str("    <trkseg>\n");
-    for record in &activity.records {
-        let (Some(lat), Some(lon)) = (record.lat, record.lon) else {
+    let mut in_segment = false;
+    let mut boundaries = activity.sessions.iter().map(|s| s.record_start).peekable();
+    for (index, record) in activity.records.iter().enumerate() {
+        let mut new_session = false;
+        while boundaries.next_if(|start| *start <= index).is_some() {
+            new_session = true;
+        }
+        let position = record
+            .lat
+            .zip(record.lon)
+            .filter(|(lat, lon)| (-90.0..=90.0).contains(lat) && (-180.0..180.0).contains(lon));
+        if in_segment && (new_session || position.is_none()) {
+            out.push_str("    </trkseg>\n");
+            in_segment = false;
+        }
+        let Some((lat, lon)) = position else {
             continue;
         };
+        if !in_segment {
+            out.push_str("    <trkseg>\n");
+            in_segment = true;
+        }
         out.push_str("      <trkpt lat=\"");
         out.push_str(&format!("{lat:.7}"));
         out.push_str("\" lon=\"");
@@ -135,7 +264,10 @@ pub fn export_gpx(activity: &Activity) -> String {
         out.push_str("</time>\n");
         out.push_str("      </trkpt>\n");
     }
-    out.push_str("    </trkseg>\n  </trk>\n</gpx>\n");
+    if in_segment {
+        out.push_str("    </trkseg>\n");
+    }
+    out.push_str("  </trk>\n</gpx>\n");
     out
 }
 
@@ -188,6 +320,53 @@ mod tests {
         assert!(csv.lines().count() > 1);
         assert!(gpx.contains("<trkpt lat="));
         assert!(gpx.contains("</gpx>"));
+    }
+
+    #[test]
+    fn safe_write_refuses_existing_source_and_existing_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("original.fit");
+        let out = dir.path().join("trimmed.fit");
+        let bytes = crate::synth::sample_file(Default::default());
+        std::fs::write(&src, &bytes).unwrap();
+        let activity = crate::load_activity(&src).unwrap();
+        let trimmed = crate::trim_to_fit(&activity, 10., 60.).unwrap();
+        write_new_file(&out, &trimmed).unwrap();
+        for path in [&src, &out] {
+            assert_eq!(
+                write_new_file(path, b"wrong").unwrap_err().kind(),
+                io::ErrorKind::AlreadyExists
+            );
+        }
+        assert_eq!(std::fs::read(src).unwrap(), bytes);
+        assert_eq!(std::fs::read(&out).unwrap(), trimmed);
+        assert_eq!(crate::load_activity(&out).unwrap().records.len(), 51);
+    }
+
+    #[test]
+    fn csv_preserves_developer_identity_and_gpx_breaks_at_gaps() {
+        let mut activity = smoke_activity();
+        activity.records.truncate(3);
+        activity.records[1].lat = None;
+        for (index, value) in [(2, 10.), (1, 11.)] {
+            activity.records[0].developer_fields.push(DeveloperSample {
+                developer_data_index: Some(index),
+                field_definition_number: Some(3),
+                name: "a,\"b".into(),
+                value,
+            });
+        }
+        let csv = export_csv(&activity);
+        let mut lines = csv.lines();
+        assert!(lines
+            .next()
+            .unwrap()
+            .ends_with("\"dev:1:3:a,\"\"b\",\"dev:2:3:a,\"\"b\""));
+        assert!(lines.next().unwrap().ends_with(",11,10"));
+        assert!(lines.next().unwrap().ends_with(",,"));
+        let gpx = export_gpx(&activity);
+        assert_eq!(gpx.matches("<trkseg>").count(), 2);
+        assert_eq!(gpx.matches("<trkpt ").count(), 2);
     }
 
     #[test]

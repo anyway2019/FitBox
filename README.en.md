@@ -55,6 +55,14 @@ cargo run -p fitbox-app
 
 You can also drag a `.fit` file into the application window.
 
+## Trim and export
+
+1. Drag over the Overview or Analysis timeline and click **Export**. For a multisport file, select a session to enter times relative to its start.
+2. Adjust the range using seconds, `m:ss` or `h:mm:ss`. The preview compares retained and removed samples, elapsed time, distance and sessions. Both endpoints are inclusive. **View in Analysis** opens the corresponding timeline.
+3. Review the warnings and click **Save new FIT**. The copy keeps sample timestamps, basic channels and selected sessions, with distance rebased to the start of the selection. Device metadata, native laps, events, HRV and developer fields are omitted. The source stays read-only and existing files are protected.
+
+The same range can be exported as a JSON summary, CSV records including numeric developer fields, a GPX track or a PNG timeline. **Report** creates a new folder with these files and a Markdown report. GPX is skipped when no positions are available. Exports stay local. Check location, timestamps and sensor readings before sharing.
+
 ## Tests
 
 ```bash

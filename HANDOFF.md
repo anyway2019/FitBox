@@ -1,8 +1,8 @@
 # FitBox 工程交接与上下文锚点
 
-> 最后更新：2026-12-20
+> 最后更新：2026-12-31
 > 工作区：`D:\fork\FitBox`
-> 分支 / 基线：`main` / `fd62ab8 feat: complete FitBox 0.3 insight foundation`
+> 分支 / 基线：`main` / `55c2e63 docs: clarify v0.1.3 release authorization`
 > 本文件是长任务的**唯一持久事实源**。进入新上下文或上下文压缩恢复后，先读 `AGENTS.md` 与本文件，再决定下一步；不要从旧聊天记录猜当前状态。
 
 ---
@@ -29,7 +29,9 @@
 - 默认中文，支持英文切换；保留中文 README 默认、英文 README 链接。
 - 地图使用无需 API Key 的公共瓦片源；网络失败时可降级，不出现付费 Key 水印。
 
-### 1.2 当前阶段目标（Milestone 0.4 · Library & Trust）
+### 1.2 当前阶段目标（M0.4 第 5 项交付后继续 Milestone 0.5 · Moat）
+
+2026-12-31 用户确认“接着完成 M0.4 的裁剪预览、另存与导出”，验收见 §7.5。接着要求提交并推送这版，继续推进 M0.5。下列 M0.4 清单为历史背景。
 
 在 M0.3 Insight Foundation 已提交的基础上，按产品方案把库、可信上下文与交付闭环补齐：
 
@@ -40,7 +42,9 @@
 5. 修复另存和完整导出。
 6. 报告布局预设。
 
-### 1.3 用户本轮明确指令
+### 1.3 用户指令与历史授权
+
+- 2026-12-31 最新指令“把这版 commit 并 push，然后继续推进 M0.5 的里程碑”。本轮提交、推送范围为 §2.18 的 M0.4 版本。以下是已完成批次的历史授权。
 
 - 用户已要求产品方案、原型图、设计稿；交付物已保存到 `docs/`、`design/`，不删除。
 - 用户首轮工程指令：**“直接进入工程实现吧”**；随后要求继续并完成 P0。
@@ -48,7 +52,7 @@
 - 执行方式：先提交已验证的 Milestone 0.3；再按产品路线图依次完成 Milestone 0.4 与 0.5，每个可验收里程碑提交一次。
 - 用户已于 2026-12-20 明确授权 `git push` 与创建 GitHub Release（v0.1.3 已发布，见 §2.17）；**删除历史 React 项目仍未授权**。
 
-### 1.4 本轮完成定义（DoD）
+### 1.4 M0.3 历史完成定义（DoD）
 
 - `cargo test -p fitbox-core` 全绿，包含新增 Event/Lap/SubSport 与 tiles 单测。
 - `cargo check -p fitbox-app`、`cargo build -p fitbox-app` 通过。
@@ -63,7 +67,7 @@
 
 ---
 
-## 2. 最新状态快照（2026-12-19 · 项目全部完成）
+## 2. 状态快照（最新进度见 §2.18）
 
 ### 2.1 工作树状态
 
@@ -361,9 +365,23 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 - **仍未授权**：删除历史 React 项目。
 ---
 
-## 3. 当前唯一活动任务：项目全部完成
+### 2.18 M0.4 裁剪预览、另存与导出（2026-12-31）
 
-### 3.1 完成状态
+- 恢复时工作树已有未提交的 `crates/fitbox-core/src/lib.rs`、`scripts/vsenv.ps1` 和未跟踪的 `crates/fitbox-core/src/repair.rs`。§2.9 仅有预览和导出字符串，桌面端未接通保存。
+- 已核对 `git status --short`、`git log -1 --oneline`。PowerShell 加载 `. .\scripts\vsenv.ps1` 后 `cargo test -p fitbox-core repair` 基线 8 项通过，发现距离未归一、多 Session 失真和空字段需补验。
+- 核心工作块：`crates/fitbox-core/src/{repair,metrics,parse,synth,export,report,lib}.rs` 统一闭区间预览与写回、距离归一、运动分段、无定位/距离字段、FIT 派生来源、CSV 开发者字段、GPX 分段、报告和新文件保护。`crates/fitbox-cli/src/main.rs` 复用防覆盖写入。两处 Cargo.toml 和 Cargo.lock 引入 tempfile 和桌面 PNG 所需的 resvg。保留已有 PowerShell ASCII 修复，在 `scripts/vsenv.ps1` 恢复 FITBOX_RC_PATH（否则 winres 寻找 bin\x64\rc.exe 失败）。
+- 首次离线检查缺 tempfile 缓存，联网检查拉取锁定版本后修复上述 rc 路径。`cargo check --workspace --offline` 通过，`cargo test -p fitbox-core --offline --quiet` 35 + 4 + 11 + 10 项和 1 doctest 通过。仍未提交。
+- 桌面工作块：`crates/fitbox-app/src/views.rs`、`views/export.rs`、`views/export/{output,snapshot}.rs` 接入顶部导出、项目折叠区和数据健康入口。按活动、Session 或图表范围初始化双语预览，可编辑段内时间、恢复范围、返回分析页。后台通过原生对话框保存新 FIT、JSON、CSV、GPX、PNG 或本地报告包。操作说明在 `README.md` 与 `README.en.md`。
+- 实机发现程序设置输入框值不会触发 InputEvent::Change，已在“恢复当前范围”后显式刷新并复测。FIT 复制采用增强速度、海拔字段，避免旧字段上限截断。距离按 FIT 厘米精度输出。原生分圈、事件、HRV、开发者字段和设备等原始元数据不写入 FIT 副本，界面预先提示。CSV 另外保留数值型开发者通道。PNG 为本地选区通道图，不包含桌面截图或底图。
+- 最终命令均在 PowerShell 加载 `. .\scripts\vsenv.ps1` 后运行。`cargo fmt --all`、`cargo fmt --all -- --check`、`git diff --check`、`cargo check --workspace --locked --offline`、`cargo test --workspace --locked --offline --quiet`、`cargo build -p fitbox-app -p fitbox-cli --locked --offline` 通过。共 64 项（App 2、Core 36 + 4 + 11 + 10、doctest 1）。App 测试逐项核对独立导出与报告包字节、源文件和同名目标保护。
+- 附加检查：默认 MSVC 未安装 Clippy，GNU 缺 dlltool。按本机 Rust manifest 的 SHA-256 校验对应 MSVC Clippy 并解压到 `target\local-clippy`，通过本地 `cargo-clippy.exe clippy --workspace --all-targets --offline --message-format short`，已有代码仍有 Core 10、App 12 项警告，新增裁剪和导出模块无警告。日志为 `target\local-clippy\lint.txt`，未修改系统工具链。
+- 本版基于 `55c2e63`，用户已授权提交和推送。含新增 `crates/fitbox-core/src/repair.rs` 与 `crates/fitbox-app/src/views/` 下三个文件，不含测试产物，未发版或改动历史 `src/`。
+
+## 3. 当前唯一活动任务：交付 M0.4 第 5 项后继续 M0.5
+
+用户指定的裁剪预览、另存与导出已实现并验证，证据见 §2.18、§7.5。M0.5 以产品方案 §9 和 §2.11–2.15 的已实现范围为起点。
+
+### 3.1 v0.1.3 历史完成状态
 
 - Milestone 0.3 工程实现与实机验收已完成，§7 验收项全部勾选，并已提交为 `fd62ab8`。
 - M0.4 首片“本地活动库与搜索”已实现、验证并提交为 `14d804b`。
@@ -402,8 +420,8 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-1. 无下一阶段；等待用户新指令或发布授权。
-2. 未获单独授权前不创建 GitHub Release、不删除历史 React 代码。
+1. 单独提交并推送 §2.18 到 origin/main，核对远端提交。
+2. 核对 M0.5 现有最小切片，继续补齐实际使用流程。新开发的功能保持未提交，不发版或清理交付物。
 
 ---
 
@@ -537,7 +555,7 @@ cargo run -p fitbox-core --example make_smoke
 
 ---
 
-## 7. 最终实机验收清单（本轮全部通过）
+## 7. 验收清单（§7.1–7.4 为历史验收）
 
 ### 7.1 地图
 
@@ -577,6 +595,14 @@ cargo run -p fitbox-core --example make_smoke
 - [x] 面板底部裁切干净，无半截文字与叠压边框。
 
 ---
+
+### 7.5 M0.4 裁剪与导出（2026-12-31）
+
+- [x] 核心预览和 FIT 回读通过，覆盖不等间隔采样、缺失值、多 Session、派生来源及防覆盖。
+- [x] Windows 实机使用隔离的 `FITBOX_LIBRARY_FILE` 和三份 smoke FIT。PID 25748 中英文切换，All 共 180 条，S1 显示无功率，S2 选 0:15–1:49 提示保留 95 条、移除 85 条。定位回分析页后重新导出保留选区。另存 `target\fitbox-smoke\trim-1231-223423\ride-15.fit` 并导出同目录的 `smoke-multisport-trimmed-report`。取消 JSON 对话框没有产生文件，重复生成报告被拒绝，5 个文件的 `Get-FileHash` SHA-256 均未改变。
+- [x] PID 41444 复测 S2，开始 2:00 晚于结束 1:49 时按钮禁用，恢复范围后 0:00–1:49、110 条记录、按钮可用。三个原始 smoke FIT 的 SHA-256 与测试前相同。
+- [x] 最终构建用 `rustc --edition=2021 --extern fitbox_core=…` 编译 `target\fitbox-smoke\trim-1231-223953\verify.rs`，执行同目录的 `verify.exe` 输出到新目录，校验最终增强字段、源文件和拒绝覆盖。跑步 70 条、骑行 95 条、跨段 61 条（2 个 Session），三个副本回读均无 CRC 警告。用 `target\debug\fitbox-cli.exe --format json`、`Import-Csv`、`ConvertFrom-Json` 和 XML 解析核对，骑行 94 秒、777.74 米，CSV 与 GPX 各 95 条，运动类型为 cycling / road。
+- [x] 格式、测试、构建结果见 §2.18。仅验证 Windows 与合成 FIT，第三方软件导入、其它操作系统待验证。
 
 ## 8. 长时间任务 / 多次上下文压缩的防丢失方案
 
@@ -642,4 +668,4 @@ cargo run -p fitbox-core --example make_smoke
 **M0.5 第五片**：训练结构回顾与区间模板已实现、验证并提交为 `e033815`，已 push。
 **项目面板溢出重叠修复**：`feaac20`，归属 M0.4 布局回归，M0.5 加剧；修复内容与验证见 §2.16。
 **发布 v0.1.3**：已推送 tag 并由 CI 发布 GitHub Release（含 Windows 安装包与便携包、Linux deb 与 tar.gz），见 §2.17。
-**下一步**：项目按 HANDOFF 当前范围全部完成。
+**当前进度**：M0.4 第 5 项已实现并验证，后续任务见 §3。

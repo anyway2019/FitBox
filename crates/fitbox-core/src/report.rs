@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::export::{export_csv, export_gpx, export_json};
+use crate::export::{export_csv, export_gpx, export_json, export_summary, write_new_file};
 use crate::model::Activity;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -37,28 +37,53 @@ pub fn write_report_package(
     activity: &Activity,
     output_dir: &Path,
 ) -> Result<ReportPackage, ReportError> {
-    fs::create_dir_all(output_dir).map_err(|source| ReportError::CreateDir {
+    write_report_with_snapshot(activity, output_dir, None)
+}
+
+/// The desktop app supplies a chart rendered from the same selection.
+/// Reserve a fresh directory so reruns cannot mix activities or overwrite files.
+pub fn write_report_with_snapshot(
+    activity: &Activity,
+    output_dir: &Path,
+    snapshot: Option<&[u8]>,
+) -> Result<ReportPackage, ReportError> {
+    let summary = export_json(activity)?;
+    let csv = export_csv(activity);
+    let gpx = activity.has_gps().then(|| export_gpx(activity));
+    let markdown = build_report_markdown(activity, snapshot.is_some());
+    if let Some(parent) = output_dir.parent() {
+        fs::create_dir_all(parent).map_err(|source| ReportError::CreateDir {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    fs::create_dir(output_dir).map_err(|source| ReportError::CreateDir {
         path: output_dir.to_path_buf(),
         source,
     })?;
 
-    let summary = export_json(activity)?;
-    let csv = export_csv(activity);
-    let gpx = export_gpx(activity);
-    let markdown = build_report_markdown(activity);
-    let files = [
+    let mut files = vec![
         ("summary.json", summary.as_bytes()),
         ("records.csv", csv.as_bytes()),
-        ("track.gpx", gpx.as_bytes()),
         ("report.md", markdown.as_bytes()),
     ];
+    if let Some(gpx) = &gpx {
+        files.push(("track.gpx", gpx.as_bytes()));
+    }
+    if let Some(snapshot) = snapshot {
+        files.push(("snapshot.png", snapshot));
+    }
     let mut written = Vec::new();
     for (name, content) in files {
         let path = output_dir.join(name);
-        fs::write(&path, content).map_err(|source| ReportError::Write {
-            path: path.clone(),
-            source,
-        })?;
+        if let Err(source) = write_new_file(&path, content) {
+            // Only roll back files created by this call, never a user's directory tree.
+            for name in written {
+                let _ = fs::remove_file(output_dir.join(name));
+            }
+            let _ = fs::remove_dir(output_dir);
+            return Err(ReportError::Write { path, source });
+        }
         written.push(name.to_string());
     }
     Ok(ReportPackage {
@@ -67,33 +92,55 @@ pub fn write_report_package(
     })
 }
 
-fn build_report_markdown(activity: &Activity) -> String {
-    let athlete = crate::metrics::Athlete::from_activity(activity);
-    let summary = crate::metrics::summarize(activity, &athlete);
+fn build_report_markdown(activity: &Activity, snapshot: bool) -> String {
+    let summary = export_summary(activity);
     let mut out = String::new();
     out.push_str("# FitBox Report\n\n");
     out.push_str("- File: ");
-    out.push_str(&activity.file_name);
+    out.push_str(
+        &activity
+            .file_name
+            .replace(['\r', '\n', '[', ']', '<', '>'], "_"),
+    );
     out.push('\n');
     if let Some(start) = activity.start_time {
         out.push_str("- Start: ");
         out.push_str(&start.to_rfc3339());
         out.push('\n');
     }
-    out.push_str(&format!(
-        "- Distance: {:.2} km\n",
-        summary.distance / 1000.0
-    ));
-    out.push_str(&format!(
-        "- Moving time: {}\n",
-        crate::format::duration(summary.moving_time)
-    ));
-    out.push_str(&format!("- Ascent: {:.0} m\n", summary.ascent));
-    if let Some(tss) = summary.tss {
-        out.push_str(&format!("- TSS: {tss:.0}\n"));
+    out.push_str(&format!("- Records: {}\n", activity.records.len()));
+    if let Some(distance) = summary.distance {
+        let source = if activity.distance_derived_from_gps {
+            "derived from GPS"
+        } else {
+            "FIT distance"
+        };
+        out.push_str(&format!(
+            "- Distance: {:.2} km ({source})\n",
+            distance / 1000.0
+        ));
+    }
+    if let Some(seconds) = summary.moving {
+        out.push_str(&format!(
+            "- Moving time: {}\n",
+            crate::format::duration(seconds)
+        ));
+    }
+    if let Some(ascent) = summary.ascent {
+        out.push_str(&format!("- Ascent: {ascent:.0} m\n"));
+    }
+    if let (Some(tss), Some(source)) = (summary.stats.tss, summary.ftp_source) {
+        out.push_str(&format!("- TSS: {tss:.0} (derived using {source} FTP)\n"));
+    }
+    if let Some(power) = summary.stats.max_power {
+        out.push_str(&format!("- Peak recorded power: {power:.0} W\n"));
+    }
+    if snapshot {
+        out.push_str("\n![Activity timeline](snapshot.png)\n");
     }
     out.push_str("\n## Source\n\n");
-    out.push_str("Original FIT file was not modified.\n");
+    out.push_str("Original FIT file was not modified. Times are UTC. Distance uses the change in the cumulative counter. Moving time uses speed above 0.5 m/s with a 10 s interval cap or the device timer. See summary.json for channel sources.\n");
+    out.push_str("\nGenerated locally. Review timestamps, sensor readings and location data before sharing.\n");
     out
 }
 
@@ -128,6 +175,24 @@ mod tests {
         assert!(output.join("track.gpx").is_file());
         assert!(output.join("report.md").is_file());
         let _ = fs::remove_dir_all(output);
+    }
+
+    #[test]
+    fn report_refuses_duplicates_and_omits_missing_track() {
+        let mut activity = activity();
+        for r in &mut activity.records {
+            r.lat = None;
+            r.lon = None;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("report");
+        write_report_with_snapshot(&activity, &dir, Some(b"example")).unwrap();
+        assert!(!dir.join("track.gpx").exists());
+        let duplicate = write_report_with_snapshot(&activity, &dir, Some(b"second"));
+        assert!(
+            matches!(duplicate, Err(ReportError::CreateDir { source, .. }) if source.kind() == std::io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(fs::read(dir.join("snapshot.png")).unwrap(), b"example");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! A minimal FIT writer for tests, demos, and the in-app sample activity.
+//! A minimal FIT writer for test data and trimmed activity copies.
 //!
 //! It writes the handful of messages FitBox reads (record, lap, session) with
 //! raw profile units, so a file produced here is a real FIT file that any
@@ -110,6 +110,7 @@ pub mod mesg {
     pub const LAP: u16 = 19;
     pub const RECORD: u16 = 20;
     pub const EVENT: u16 = 21;
+    pub const ACTIVITY: u16 = 34;
     pub const HRV: u16 = 78;
     pub const FIELD_DESCRIPTION: u16 = 206;
     pub const DEVELOPER_DATA_ID: u16 = 207;

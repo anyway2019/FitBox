@@ -346,9 +346,10 @@ fn finalize(
     let had_speed = activity.records.iter().any(|r| r.speed.is_some());
     fill_distance_from_gps(&mut activity.records);
     fill_speed_from_distance(&mut activity.records);
-    let distance_derived = !had_distance && activity.records.iter().any(|r| r.has_position());
+    let distance_derived = !had_distance && activity.records.iter().any(|r| r.distance.is_some());
     activity.distance_derived_from_gps = distance_derived;
-    activity.speed_derived_from_distance = !had_speed && (had_distance || distance_derived);
+    activity.speed_derived_from_distance =
+        !had_speed && activity.records.iter().any(|r| r.speed.is_some());
 
     resolve_sessions(activity);
 
@@ -439,7 +440,10 @@ fn resolve_sessions(activity: &mut Activity) {
             if session.total_elapsed_time.is_none() {
                 session.total_elapsed_time = Some(stats.elapsed_time);
             }
-            if session.total_distance.is_none() {
+            if session.total_distance.is_none()
+                && activity.records[range.0].distance.is_some()
+                && activity.records[range.1 - 1].distance.is_some()
+            {
                 session.total_distance = Some(stats.distance);
             }
             if session.avg_speed.is_none() {

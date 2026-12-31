@@ -8,6 +8,10 @@
 # machine has no Windows SDK installed (link.exe cannot find kernel32.lib),
 # the SDK headers and import libraries unpacked from the official NuGet
 # packages under $WinsdkRoot are prepended to INCLUDE/LIB.
+#
+# Keep this file ASCII-only. Windows PowerShell 5.1 reads .ps1 files with the
+# system ANSI code page when there is no BOM, so non-ASCII text can be
+# mis-decoded and swallow a quote, which breaks parsing for every caller.
 
 $ErrorActionPreference = 'Continue'
 
@@ -30,7 +34,7 @@ if (-not (Get-Command link.exe -ErrorAction SilentlyContinue)) {
         Import-Module $devShell
         Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
     } else {
-        Write-Warning "找不到 MSVC 开发环境（$devShell），cargo 可能无法链接。"
+        Write-Warning "MSVC developer environment not found at $devShell; cargo may not be able to link."
     }
 }
 
@@ -62,8 +66,8 @@ if ((Test-Path $sdkIncludeRoot) -and (Test-Path $sdkLibRoot)) {
         $env:WindowsSdkDir = $sdkIncludeRoot + '\'
         $env:WindowsSDKVersion = $sdkVer.Name + '\'
         $env:UCRTVersion = $sdkVer.Name
-        Write-Host "Windows SDK $($sdkVer.Name) 已从 $WinsdkRoot 载入"
+        Write-Host "Windows SDK $($sdkVer.Name) loaded from $WinsdkRoot"
     }
 } else {
-    Write-Warning "未找到 $WinsdkRoot 下的 Windows SDK，可能缺少 kernel32.lib。"
+    Write-Warning "Windows SDK not found under $WinsdkRoot; kernel32.lib may be missing."
 }
