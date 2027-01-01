@@ -2,7 +2,7 @@
 
 > 最后更新：2027-01-01
 > 工作区：`D:\fork\FitBox`
-> 分支 / 发版基线：`release` / `fa93d69`（v0.1.5）。发版后交接记录只同步 `main`，见 §2.23。
+> 分支 / 发版基线：`release` / `fa93d69`（v0.1.5）。历史前端依赖修复 `754d71d` 仅在 `main`，见 §2.24。
 > 本文件是长任务的**唯一持久事实源**。进入新上下文或上下文压缩恢复后，先读 `AGENTS.md` 与本文件，再决定下一步；不要从旧聊天记录猜当前状态。
 
 ---
@@ -44,7 +44,8 @@
 
 ### 1.3 用户指令与历史授权
 
-- 2027-01-01 最新指令“把这版 commit 并 push，然后推送 release 分支，发个 v0.1.5”，允许提交、推送 main 和 release、打 v0.1.5 标签并发布 GitHub Release。
+- 2027-01-01 用户要求“把历史前端的 12 条依赖安全告警处理掉”，并确认“授权提交并仅推送 main”。本轮仅修复依赖并更新交接，不推送 release、不发版。
+- 2027-01-01 指令“把这版 commit 并 push，然后推送 release 分支，发个 v0.1.5”，发版结果见 §2.23。
 - 2026-12-31 指令“打个 v0.1.4 标签，推送一版 release并且改为只要推送release就触发 GitHub Release 打包。”验收见 §7.8。
 - 之前的指令“推送然后推送release分支”已将 §2.19 的 M0.5 改动提交并推送到 `origin/main` 和 `origin/release`。
 - 此前的指令“把这版 commit 并 push，然后继续推进 M0.5 的里程碑”已完成 M0.4 的推送，见 §2.19。
@@ -421,7 +422,15 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 - [FitBox v0.1.5](https://github.com/anyway2019/FitBox/releases/tag/v0.1.5) 已于 2027-01-01 04:52:09 UTC（本机 12:52:09）正式发布，标记为最新版本。版本提交、release 分支和标签均保留在 `fa93d69`，发版后只在 main 追加本次交接记录。
 
-## 3. 当前唯一活动任务：FitBox v0.1.5 已发布并验收，等待新指令
+### 2.24 历史前端依赖安全修复（2027-01-01）
+
+- 用户要求处理 §2.23 的 12 条安全告警。基线为 main `a91cf81`，`git status --short` 为空。用 GitHub API 复核，12 条都指向根 `package.json` 的直接开发依赖 Vite，分别为 1 条严重、2 条高危、6 条中危和 3 条低危。项目未跟踪前端锁文件，`.gitignore` 忽略了 `package-lock.json`。
+- 仅调整根 `package.json`。将 Vite 最低版本提升到 6.4.6、React 插件提升到 4.7.0，移除仅声明兼容 Vite 2 且未启用的 `vite-plugin-react-worker`。项目使用 Vite 内置 `?worker`。相关版本见 [GitHub 安全公告](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) 和 [Vite 支持范围](https://vite.dev/releases)。
+- 在 npm 全依赖审计中还发现两条独立依赖链，更新 `react-router-dom` 至 ^7.18.8，并仅对 `sort-by` 的 `object-path` 使用 npm override 固定到 0.11.8。参见 [React Router 公告](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) 与 [object-path 公告](https://github.com/advisories/GHSA-8v63-cqqc-6r2c)。当前前端工具链在 Node 22.22.0、npm 10.9.4 下验证，React Router 7 需要 Node 20 以上。临时锁文件、依赖、产物及测试脚本位于 `target/frontend-audit-20270101-125440/`，未改历史 `src/`、现有 `dist/` 或 Rust 工程。
+
+- `git commit -m "fix(deps): patch legacy Vite, React Router and object-path dependencies"` 得到 `754d71de45358a7b086bd5b384d31700e4102904`，提交仅含 `package.json`。执行 `git push --no-follow-tags origin refs/heads/main:refs/heads/main` 后，GitHub 将 12 条原始告警全部标为 fixed，未手动关闭或忽略。验收记录只追加到 main。
+
+## 3. 当前唯一活动任务：历史前端 12 条依赖安全告警已修复，等待新指令
 
 用户指定的裁剪预览、另存与导出已实现并验证，证据见 §2.18、§7.5。M0.5 以产品方案 §9 和 §2.11–2.15 的已实现范围为起点。
 
@@ -464,11 +473,11 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-本轮推送和发布已完成，详见 §2.23、§7.10。后续推送 release 会触发新一轮打包，发版前先核对 Cargo 版本、锁文件及 CHANGELOG。
+本轮前端依赖修复验收见 §2.24、§7.11。保留 `src/`、原生工程、历史交付物、release 分支和标签。v0.1.5 发版情况见 §2.23、§7.10，未来推送 release 会自动发布。
 
 1. M0.5 实现与离线验收见 §2.22、§7.9。桌面重启后的默认公式、活动库恢复、导入标题及稀疏 Strava 数据的界面仍待复核。
 2. 在线导入已接入桌面。真实账号授权、权限和响应仍待联调，凭据只在客户端输入，不要写入交接或仓库。
-3. 上述待验证事项留待后续指令。再次提交、推送、创建 Release、处理历史前端依赖或清理交付物须按用户新指令执行。
+3. 上述待验证事项留待后续指令。再次提交、推送、创建 Release 或清理交付物须按用户新指令执行。
 
 ---
 
@@ -690,6 +699,14 @@ cargo run -p fitbox-core --example make_smoke
 - [x] `cargo build --release --locked --offline -p fitbox-app -p fitbox-cli` 成功，Windows ProductVersion、FileVersion 均为 0.1.5。使用 Release CLI 的 `--format report --fields docs/examples/fields.json --field 'kw[kW]=power/1000'` 处理 3 份样本，得到 6180 条记录、每份 4 个字段。CSV 行数、JSON 和 Markdown 文件核验通过，原始文件哈希未变，输出见 `target\fitbox-smoke\release-v015-0101-123755`。
 - [x] 用发布脚本复核附注标签与提交一致，`git ls-remote` 确认推送后的 main、release 和 v0.1.5 解引用后均为 `fa93d69`。`gh run view 53089421969` 确认 [Release packages](https://github.com/anyway2019/FitBox/actions/runs/53089421969) 由 release 分支的 push 触发。
 - [x] `gh run view 53089421969` 返回 completed / success，version、windows、linux、macos、release 五个作业均成功。`gh release view v0.1.5`、`gh api repos/anyway2019/FitBox/releases/tags/v0.1.5` 和最新版本接口确认正式版指向 `fa93d69`，正文与 0.1.5 的 CHANGELOG 对应段落一致。5 个文件均为 uploaded，大小大于 0 且均有 SHA-256 摘要，包含 Windows x86_64 安装程序和便携 ZIP、macOS arm64 DMG、Linux x86_64 tar.gz 和 amd64 DEB。未逐包安装测试。
+
+### 7.11 历史前端安全修复验收
+
+- [x] `gh api repos/anyway2019/FitBox/dependabot/alerts` 记录初始告警 #1、#2、#4–#13。使用 npm 自带的 semver 逐项比对受影响范围及修复下限，`^6.4.6` 与 12 个受影响范围均无交集。所有原始 GHSA 编号与提交后结果一一匹配，2027-01-01 05:02:26–27 UTC 均已 fixed，开放数为 0。
+- [x] 隔离目录内执行 `npm.cmd install --ignore-scripts --no-fund --no-audit`、`npm.cmd audit --json`、`npm.cmd run build`。npm 审计按受影响依赖计数，原清单为 8，仅升级 Vite 相关包后为 4，完整修复后为 0。无强制升级、审计排除或 peer 依赖绕过。
+- [x] 使用隔离锁文件执行 `npm.cmd ci --no-audit --no-fund --prefer-offline`、`npm.cmd ls --all --json`。一次 npm 审计备用接口返回 400，直接重试 `npm.cmd audit --registry=https://registry.npmjs.org --json` 成功，含开发依赖共 519 项，0 个漏洞。执行 `npm.cmd run build -- --outDir build-check`，865 个模块构建通过，两次输出的 JS、CSS 和 Worker 哈希一致。保留旧包弃用提示、主包体积提示。
+- [x] Vite 中间件转换首页、路由及 `?worker` 正常。Node 与 jsdom 测试生产包的文件名排序、首页、搜索、返回导航。模拟 Worker 消息读取骑行、跑步和多运动 FIT，合计 6180 条记录、4 个运动段。路由测试提示缺少 HydrateFallback，不影响断言。未进行真实浏览器全流程或在线地图测试。
+- [x] `git diff --check`、`git diff --cached --check` 通过。`git ls-remote` 确认 release 分支和 v0.1.5 标签仍指向 `fa93d69`。
 
 ## 8. 长时间任务 / 多次上下文压缩的防丢失方案
 
