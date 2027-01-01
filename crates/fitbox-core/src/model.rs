@@ -228,9 +228,17 @@ pub struct RawMessage {
     pub fields: Vec<(String, String)>,
 }
 
+/// Provenance for an activity downloaded as streams instead of a FIT.
+#[derive(Debug, Clone, Copy)]
+pub struct StravaSource {
+    pub id: u64,
+    pub device_watts: Option<bool>,
+}
+
 /// A parsed activity file.
 #[derive(Debug, Clone, Default)]
 pub struct Activity {
+    pub strava: Option<StravaSource>,
     pub file_name: String,
     pub file_size: u64,
     pub sport: Sport,

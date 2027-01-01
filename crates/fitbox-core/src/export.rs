@@ -86,16 +86,9 @@ pub fn export_summary(activity: &Activity) -> ExportSummary {
     let athlete = Athlete::from_activity(activity);
     let stats = metrics::summarize_slice(records, session, &athlete);
     let has_altitude = records.iter().filter_map(|r| r.altitude).nth(1).is_some();
-    let has_motion = records.windows(2).any(|pair| {
-        let [a, b] = [&pair[0], &pair[1]];
-        b.t > a.t
-            && (a.speed.is_some() || b.speed.is_some() || a.distance.zip(b.distance).is_some())
-    });
     ExportSummary {
         distance: crate::repair::distance_span(records).or_else(|| session?.total_distance),
-        moving: has_motion
-            .then_some(stats.moving_time)
-            .or_else(|| session?.total_timer_time),
+        moving: stats.has_motion.then_some(stats.moving_time),
         ascent: session
             .and_then(|s| s.total_ascent)
             .or_else(|| has_altitude.then_some(stats.ascent)),
@@ -121,6 +114,11 @@ pub fn export_json_with_fields(
 ) -> Result<String, ExportError> {
     let export = export_summary(activity);
     let summary = &export.stats;
+    let source = if activity.strava.is_some() {
+        "Strava"
+    } else {
+        "Native"
+    };
     let mut value = json!({
         "file_name": activity.file_name,
         "file_size": activity.file_size,
@@ -142,8 +140,10 @@ pub fn export_json_with_fields(
             "record_count": s.record_end.saturating_sub(s.record_start),
         })).collect::<Vec<_>>(),
         "sources": {
-            "distance": export.distance.map(|_| if activity.distance_derived_from_gps { "Derived" } else { "Native" }),
-            "speed": activity.records.iter().any(|r| r.speed.is_some()).then_some(if activity.speed_derived_from_distance { "Derived" } else { "Native" }),
+            "distance": export.distance.map(|_| if activity.distance_derived_from_gps { "Derived" } else { source }),
+            "speed": activity.records.iter().any(|r| r.speed.is_some()).then_some(if activity.speed_derived_from_distance { "Derived" } else { source }),
+            "power": activity.has_power().then_some(if activity.strava.is_some_and(|s| s.device_watts == Some(false)) { "Estimated" } else { source }),
+            "records": source,
             "ftp": export.ftp_source,
             "normalized_power": summary.normalized_power.map(|_| "Derived"),
         },

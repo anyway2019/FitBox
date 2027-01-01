@@ -15,6 +15,8 @@ use crate::model::{Activity, DeveloperFieldInfo, Record};
 pub enum ChannelSource {
     /// A standard FIT profile field read from the file.
     Native,
+    /// The Strava API, including platform-smoothed speed.
+    Strava,
     /// A field declared through FIT developer field definitions.
     Developer,
     /// Heart-rate variability RR intervals.
@@ -29,6 +31,7 @@ impl ChannelSource {
     pub fn label(self) -> &'static str {
         match self {
             ChannelSource::Native => "native",
+            ChannelSource::Strava => "strava",
             ChannelSource::Developer => "developer",
             ChannelSource::Hrv => "hrv",
             ChannelSource::Derived => "derived",
@@ -140,6 +143,11 @@ impl ChannelRegistry {
         let records = &activity.records;
         let total = records.len();
 
+        let source = if activity.strava.is_some() {
+            ChannelSource::Strava
+        } else {
+            ChannelSource::Native
+        };
         let mut channels = Vec::new();
         channels.push(record_channel(
             "distance",
@@ -148,7 +156,7 @@ impl ChannelRegistry {
             if activity.distance_derived_from_gps {
                 ChannelSource::Derived
             } else {
-                ChannelSource::Native
+                source
             },
             &sampled(records, |r| r.distance),
             total,
@@ -160,7 +168,7 @@ impl ChannelRegistry {
             if activity.speed_derived_from_distance {
                 ChannelSource::Derived
             } else {
-                ChannelSource::Native
+                source
             },
             &sampled(records, |r| r.speed),
             total,
@@ -169,7 +177,7 @@ impl ChannelRegistry {
             "altitude",
             "altitude",
             "m",
-            ChannelSource::Native,
+            source,
             &sampled(records, |r| r.altitude),
             total,
         ));
@@ -177,7 +185,7 @@ impl ChannelRegistry {
             "heart_rate",
             "heart_rate",
             "bpm",
-            ChannelSource::Native,
+            source,
             &sampled(records, |r| r.heart_rate),
             total,
         ));
@@ -185,7 +193,14 @@ impl ChannelRegistry {
             "power",
             "power",
             "W",
-            ChannelSource::Native,
+            if activity
+                .strava
+                .is_some_and(|s| s.device_watts == Some(false))
+            {
+                ChannelSource::Estimated
+            } else {
+                source
+            },
             &sampled(records, |r| r.power),
             total,
         ));
@@ -193,7 +208,7 @@ impl ChannelRegistry {
             "cadence",
             "cadence",
             "rpm",
-            ChannelSource::Native,
+            source,
             &sampled(records, |r| r.cadence),
             total,
         ));
@@ -201,7 +216,7 @@ impl ChannelRegistry {
             "temperature",
             "temperature",
             "°C",
-            ChannelSource::Native,
+            source,
             &sampled(records, |r| r.temperature),
             total,
         ));

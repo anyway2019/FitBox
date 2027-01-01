@@ -1,8 +1,113 @@
 //! Optional cloud import connectors.
 //!
-//! This slice defines providers and local validation boundaries only. It does
-//! not perform OAuth, does not store tokens in the library, and never sends a
-//! request unless an application explicitly calls the future connector code.
+//! Only `preview_remote` makes requests. No account configuration or token is
+//! part of a preview or the activity library.
+
+mod archive;
+mod remote;
+mod strava;
+
+use crate::{Activity, Sport};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+pub use archive::preview_archive;
+pub use remote::preview_remote;
+pub(crate) use strava::parse_snapshot;
+
+const MAX_FILE: usize = 32 * 1024 * 1024;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ImportError {
+    #[error("Invalid activity ID or access token")]
+    InvalidInput,
+    #[error("Check the access token and read permissions")]
+    Unauthorized,
+    #[error("Activity not found or unavailable")]
+    NotFound,
+    #[error("Request limit reached. Try again later")]
+    RateLimited,
+    #[error("The platform did not return an activity")]
+    Network,
+    #[error("No supported activity with valid samples")]
+    NoActivity,
+    #[error("Invalid or inconsistent activity data")]
+    InvalidData,
+    #[error("Activity or archive exceeds import limits")]
+    TooLarge,
+    #[error("Cannot read the archive or save the activity")]
+    Storage,
+}
+
+pub struct ImportPreview {
+    pub items: Vec<ImportItem>,
+    /// FIT entries which failed validation or duplicate another entry.
+    pub skipped: usize,
+}
+
+pub struct ImportItem {
+    bytes: Vec<u8>,
+    name: String,
+    pub sport: Sport,
+    pub start: Option<chrono::DateTime<chrono::Utc>>,
+    pub records: usize,
+    pub sessions: usize,
+    pub gps: bool,
+}
+
+impl ImportItem {
+    fn checked(
+        provider: CloudProvider,
+        bytes: Vec<u8>,
+        streams: bool,
+    ) -> Result<Self, ImportError> {
+        let extension = if streams { "strava.json" } else { "fit" };
+        let name = format!(
+            "{}-{:x}.{extension}",
+            provider.code(),
+            Sha256::digest(&bytes)
+        );
+        let activity = if streams {
+            parse_snapshot(name.clone(), &bytes)?
+        } else {
+            crate::parse_activity(name.clone(), &bytes).map_err(|_| ImportError::InvalidData)?
+        };
+        if activity.parse_warning.is_some() || activity.records.is_empty() {
+            return Err(ImportError::NoActivity);
+        }
+        Ok(Self {
+            name,
+            bytes,
+            sport: activity.sport,
+            start: activity.start_time,
+            records: activity.records.len(),
+            sessions: activity.sessions.len(),
+            gps: activity.has_gps(),
+        })
+    }
+
+    pub fn is_stream(&self) -> bool {
+        self.name.ends_with(".strava.json")
+    }
+
+    /// Only called after confirmation. Archive member paths and remote names
+    /// never participate in the destination. Re-importing is idempotent.
+    pub fn save(&self, directory: &Path) -> Result<(PathBuf, Activity), ImportError> {
+        std::fs::create_dir_all(directory).map_err(|_| ImportError::Storage)?;
+        let path = directory.join(&self.name);
+        if let Err(e) = crate::write_new_file(&path, &self.bytes) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists
+                || std::fs::symlink_metadata(&path)
+                    .map_or(true, |m| !m.is_file() || m.len() != self.bytes.len() as u64)
+                || std::fs::read(&path).map_err(|_| ImportError::Storage)? != self.bytes
+            {
+                return Err(ImportError::Storage);
+            }
+        }
+        let activity = crate::load_activity(&path).map_err(|_| ImportError::Storage)?;
+        Ok((path, activity))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloudProvider {
@@ -57,8 +162,7 @@ pub fn available_connectors() -> Vec<Connector> {
 }
 
 pub fn token_is_local_only(token: &str) -> bool {
-    let token = token.trim();
-    !token.is_empty() && token.len() >= 16 && !token.contains('\n') && !token.contains('\r')
+    (16..=4096).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_graphic())
 }
 
 #[cfg(test)]

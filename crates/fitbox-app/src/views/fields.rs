@@ -12,10 +12,10 @@ use crate::theme;
 
 pub(super) struct FieldEditor {
     input: Entity<InputState>,
-    error: Option<FormulaError>,
+    pub(super) error: Option<FormulaError>,
 }
 
-fn error_label(lang: Language, error: FormulaError) -> &'static str {
+pub(super) fn error_label(lang: Language, error: FormulaError) -> &'static str {
     match error {
         FormulaError::Name => tr(
             lang,
@@ -74,6 +74,7 @@ impl AppView {
         let Some(session) = self.selected.and_then(|i| self.sessions.get_mut(i)) else {
             return;
         };
+        self.field_status = None;
         editor.error = editor
             .input
             .read(cx)
@@ -117,8 +118,8 @@ impl AppView {
             )
             .child(div().text_xs().text_color(muted).child(tr(
                 lang,
-                "仅限本次打开的活动 · 可随 CSV、JSON 和报告导出",
-                "For this open activity · included in CSV, JSON and reports",
+                "可保存为预设 · 随 CSV、JSON 和报告导出",
+                "Reusable presets · included in CSV, JSON and reports",
             )));
         let Some(editor) = &self.field_editor else {
             return header.into_any_element();
@@ -200,6 +201,7 @@ impl AppView {
                 )
             })
             .child(quick)
+            .child(self.field_presets(cx))
             .child(div().text_xs().text_color(muted).child(help))
             .child(div().text_xs().text_color(muted).child(inputs));
         for (i, field) in session.formulas.iter().enumerate() {
@@ -256,6 +258,7 @@ impl AppView {
                                     this.selected.and_then(|i| this.sessions.get_mut(i))
                                 {
                                     session.remove_formula(&name);
+                                    this.field_status = None;
                                     if let Some(editor) = &mut this.field_editor {
                                         editor.error = None;
                                     }

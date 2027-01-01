@@ -1,4 +1,9 @@
-//! Workspace layout presets used by the project panel.
+//! Workspace layouts and portable local field and workout presets.
+mod files;
+pub use files::{
+    load_default_fields, load_fields, load_workout, save_default_fields, save_fields, save_workout,
+    PresetError,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspacePreset {

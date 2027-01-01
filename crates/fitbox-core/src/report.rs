@@ -135,6 +135,8 @@ fn build_report_markdown(activity: &Activity, snapshot: bool) -> String {
     if let Some(distance) = summary.distance {
         let source = if activity.distance_derived_from_gps {
             "derived from GPS"
+        } else if activity.strava.is_some() {
+            "Strava distance"
         } else {
             "FIT distance"
         };
@@ -156,13 +158,26 @@ fn build_report_markdown(activity: &Activity, snapshot: bool) -> String {
         out.push_str(&format!("- TSS: {tss:.0} (derived using {source} FTP)\n"));
     }
     if let Some(power) = summary.stats.max_power {
-        out.push_str(&format!("- Peak recorded power: {power:.0} W\n"));
+        let source = if activity
+            .strava
+            .is_some_and(|s| s.device_watts == Some(false))
+        {
+            "estimated"
+        } else {
+            "recorded"
+        };
+        out.push_str(&format!("- Peak {source} power: {power:.0} W\n"));
     }
     if snapshot {
         out.push_str("\n![Activity timeline](snapshot.png)\n");
     }
     out.push_str("\n## Source\n\n");
-    out.push_str("Original FIT file was not modified. Times are UTC. Distance uses the change in the cumulative counter. Moving time uses speed above 0.5 m/s with a 10 s interval cap or the device timer. See summary.json for channel sources.\n");
+    out.push_str(if activity.strava.is_some() {
+        "Strava activity streams. "
+    } else {
+        "Original FIT file was not modified. "
+    });
+    out.push_str("Times are UTC. Distance uses the change in the cumulative counter. Moving time uses speed above 0.5 m/s with a 10 s interval cap or the device timer. See summary.json for channel sources.\n");
     out.push_str("\nGenerated locally. Review timestamps, sensor readings and location data before sharing.\n");
     out
 }

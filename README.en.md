@@ -63,9 +63,23 @@ You can also drag a `.fit` file into the application window.
 
 The same range can be exported as a JSON summary, CSV records including numeric developer fields, a GPX track or a PNG timeline. **Report** creates a new folder with these files and a Markdown report. GPX is skipped when no positions are available. Exports stay local. Check location, timestamps and sensor readings before sharing.
 
+## Platform and archive imports
+
+Choose **Import from platform or archive** in the empty workspace or under **Overview → Project → Status & features**. Select a platform and check the date, sport, record count and GPS indicator before confirming each import. Local copies live in `imports` beside the library. Importing identical content from the same platform reuses its copy. FitBox never uploads the activity or edits the original. Opening a map requests tiles for the visible area.
+
+- **Offline** accepts FIT, FIT.GZ and ZIPs containing these, including [Garmin original exports](https://support.garmin.com/en-US/?faq=W1TvTPW8JZ6LfJSfK512Q8) and [Strava exports](https://support.strava.com/en-us/articles/15401919-how-do-i-export-my-strava-data). Each activity is limited to 32 MiB. Archive size and cumulative decompression are each limited to 128 MiB. The importer skips GPX, TCX and FIT files with no samples or failed checksums.
+- **Online** is off by default. Only **Fetch preview** makes read requests to the selected platform. Use existing credentials. FitBox does not store or refresh tokens or run background sync. Do not enter an account password.
+  - [Strava](https://developers.strava.com/docs/reference/) requires a numeric activity ID and an [OAuth access token](https://developers.strava.com/docs/authentication/) with activity read access. Reopen the saved `.strava.json` in the app or CLI. Smoothed speed is attributed to Strava and explicitly estimated power is labeled Estimated. Streams support JSON, CSV, PNG, reports and GPX with GPS. Use an offline export for the original FIT.
+  - [Intervals.icu](https://forum.intervals.icu/t/intervals-icu-api-integration-cookbook/80090) uses an activity ID such as `i123` and a personal API key to request the original file.
+  - [Garmin Connect](https://developer.garmin.com/gc-developer-program/enterprise/activity-api/) requires Activity API access, an `activityFile` file ID and an access token. Personal accounts can use original exports.
+
+Online import tests use simulated responses. Live account authorization and response formats still need verification.
+
 ## Derived fields and workout review
 
-Open **Analysis → Derived fields**, enter `speed_kmh[km/h]=speed * 3.6` and click **Add field** to see its chart and sample count. Each open activity supports up to eight fields. Formulas are discarded when the app closes.
+Open **Analysis → Derived fields**, enter `speed_kmh[km/h]=speed * 3.6` and click **Add field** to see its chart and sample count. Each open activity supports up to eight fields.
+
+Use **Save preset** to export formulas or **Load preset** to merge a [sample JSON preset](docs/examples/fields.json). A name conflict rejects the whole import. **Set as default** appends `.fields.json` to the library filename and saves formulas for newly opened activities. Use **Apply defaults** on an already open activity. **Disable defaults** keeps its current fields. The CLI only uses explicitly supplied formulas.
 
 - Write `name[unit]=expression`. The unit is optional. Start the name with an ASCII letter and use up to 32 ASCII letters, digits or underscores. Expressions support numbers, parentheses and `+ - * /` up to 160 bytes.
 - Inputs include `speed` (m/s), `distance` and `altitude` (m), `power` (W), `heart_rate` (bpm), `cadence`, `temperature` (°C), `weight_kg` and `grade(30m)` (%). Use `dev(0,1)` for developer index 0, field 1. Missing inputs, ambiguous identities and division by zero leave gaps.
@@ -73,12 +87,15 @@ Open **Analysis → Derived fields**, enter `speed_kmh[km/h]=speed * 3.6` and cl
 
 Open **Zones → Workout review** and choose Threshold, VO₂max or Tempo. Review detected intervals or drag across a chart to check just that range. Select one session in a multisport file. Steps match in order when duration is 70–135% of the target and either time-weighted power relative to FTP or heart rate relative to maximum HR is in range. Check the threshold sources above the review. Click a time to return to Analysis. Reviews do not create laps.
 
+Use **Load plan** with the [example workout](docs/examples/workout.json) or **Save template** to customize a built-in plan in JSON. One imported plan is available at a time. Steps alternate in order until each reaches its own `repeat` count. Specify duration in seconds and at least one pair of targets. A ratio of `1.0` represents 100% of FTP for power or maximum HR for heart rate. Cadence is a reference only. Presets are limited to 64 KiB and plans to 64 steps.
+
 ## Batch processing
 
 Run this example from the repository. On Windows, load the build environment as described above first.
 
 ```powershell
 cargo run -p fitbox-cli -- --format report --out reports --field 'kmh[km/h]=speed*3.6' --field 'wkg[W/kg]=power/weight_kg' ride.fit run.fit
+cargo run -p fitbox-cli -- --format csv --out tables --fields docs/examples/fields.json --field 'kw[kW]=power/1000' ride.fit
 ```
 
 `--format` accepts `summary` (default), `json`, `csv`, `gpx` and `report`. Summaries go to standard output. Repeat `--field` for JSON, CSV or reports. Reports require `--out` and create one `<stem>-report` folder per input with Markdown, JSON, CSV and, when available, GPX. PNG charts are generated by the desktop app. Existing files and report folders are protected. The batch continues after an individual failure. Exit codes are 0 for success, 1 for processing errors and 2 for invalid arguments.

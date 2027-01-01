@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate};
 
-use crate::library::LibraryEntry;
+use crate::library::{add_observation, LibraryEntry};
 
 /// One Monday-to-Sunday bucket of local activities.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,9 +16,9 @@ pub struct WeeklyTrend {
     pub week_start: NaiveDate,
     pub week_end: NaiveDate,
     pub activity_count: usize,
-    pub distance_m: f64,
-    pub moving_time_s: f64,
-    pub ascent_m: f64,
+    pub distance_m: Option<f64>,
+    pub moving_time_s: Option<f64>,
+    pub ascent_m: Option<f64>,
     pub calories: Option<f64>,
     pub tss: Option<f64>,
     pub avg_power: Option<f64>,
@@ -38,9 +38,9 @@ impl WeeklyTrend {
 #[derive(Default)]
 struct WeeklyAccumulator {
     activity_count: usize,
-    distance_m: f64,
-    moving_time_s: f64,
-    ascent_m: f64,
+    distance_m: Option<f64>,
+    moving_time_s: Option<f64>,
+    ascent_m: Option<f64>,
     calories: f64,
     calories_present: bool,
     tss: f64,
@@ -53,9 +53,9 @@ struct WeeklyAccumulator {
 impl WeeklyAccumulator {
     fn add(&mut self, entry: &LibraryEntry) {
         self.activity_count += 1;
-        self.distance_m += entry.distance_m.max(0.0);
-        self.moving_time_s += entry.moving_time_s.max(0.0);
-        self.ascent_m += entry.ascent_m.max(0.0);
+        add_observation(&mut self.distance_m, entry.distance_m);
+        add_observation(&mut self.moving_time_s, entry.moving_time_s);
+        add_observation(&mut self.ascent_m, entry.ascent_m);
         if let Some(calories) = entry.calories.filter(|value| value.is_finite()) {
             self.calories += calories;
             self.calories_present = true;
@@ -64,8 +64,11 @@ impl WeeklyAccumulator {
             self.tss += tss;
             self.tss_present = true;
         }
-        if let Some(avg_power) = entry.avg_power.filter(|value| value.is_finite()) {
-            let weight = entry.moving_time_s.max(1.0);
+        if let Some((avg_power, weight)) = entry
+            .avg_power
+            .filter(|value| value.is_finite())
+            .zip(entry.moving_time_s.filter(|s| *s > 0. && s.is_finite()))
+        {
             self.avg_power_weighted += avg_power * weight;
             self.avg_power_weight += weight;
         }
@@ -138,9 +141,9 @@ mod tests {
             sport: "骑行".to_string(),
             start_time: Some(format!("{day}T08:00:00+08:00")),
             device_name: Some("Edge".to_string()),
-            distance_m,
-            moving_time_s,
-            ascent_m: 100.0,
+            distance_m: Some(distance_m),
+            moving_time_s: Some(moving_time_s),
+            ascent_m: Some(100.0),
             avg_power: Some(180.0),
             max_power,
             normalized_power: Some(190.0),
@@ -166,8 +169,8 @@ mod tests {
         assert_eq!(trends[0].activity_count, 1);
         assert_eq!(trends[1].week_start.to_string(), "2026-12-14");
         assert_eq!(trends[1].activity_count, 2);
-        assert_eq!(trends[1].distance_m, 50_000.0);
-        assert_eq!(trends[1].moving_time_s, 9_000.0);
+        assert_eq!(trends[1].distance_m, Some(50_000.0));
+        assert_eq!(trends[1].moving_time_s, Some(9_000.0));
         assert_eq!(trends[1].max_power, Some(720.0));
     }
 

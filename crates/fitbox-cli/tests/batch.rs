@@ -5,6 +5,48 @@ fn cli() -> Command {
 }
 
 #[test]
+fn presets_mix_with_direct_fields_and_fail_before_writing_on_duplicates() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("ride.fit"),
+        fitbox_core::synth::sample_file(Default::default()),
+    )
+    .unwrap();
+    fitbox_core::presets::save_fields(
+        &dir.join("预设.json"),
+        &["kmh[km/h]=speed*3.6".parse().unwrap()],
+    )
+    .unwrap();
+    let run = |field: &str| {
+        cli()
+            .current_dir(dir)
+            .args([
+                "--format",
+                "csv",
+                "--fields",
+                "预设.json",
+                "--field",
+                field,
+                "--out",
+                "out",
+                "ride.fit",
+            ])
+            .output()
+            .unwrap()
+    };
+    assert!(!run("kmh=1").status.success());
+    assert!(!dir.join("out").exists());
+    assert!(run("kw=power/1000").status.success());
+    assert!(fs::read_to_string(dir.join("out/ride.csv"))
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .ends_with("derived:kmh,derived:kw"));
+}
+
+#[test]
 fn summary_still_uses_stdout_when_an_output_directory_is_supplied() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

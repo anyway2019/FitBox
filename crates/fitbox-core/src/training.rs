@@ -2,7 +2,8 @@
 
 use crate::{intervals::Interval, metrics::Athlete};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkoutStep {
     pub name: String,
     pub duration_s: f64,
@@ -14,10 +15,12 @@ pub struct WorkoutStep {
     pub repeat: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IntervalTemplate {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub description: String,
     pub steps: Vec<WorkoutStep>,
 }

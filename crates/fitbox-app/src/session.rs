@@ -399,6 +399,25 @@ impl Session {
         }
     }
 
+    /// Preflight the entire preset before touching the channel list. Applying
+    /// the same default twice is harmless, but a conflicting formula is not.
+    pub fn apply_fields(&mut self, fields: &[Formula]) -> Result<(), FormulaError> {
+        let mut merged = self.formulas.clone();
+        for field in fields {
+            if !merged.iter().any(|f| {
+                f.id() == field.id()
+                    && f.unit() == field.unit()
+                    && f.expression() == field.expression()
+            }) {
+                field.clone().add_to(&mut merged)?;
+            }
+        }
+        for field in merged.into_iter().skip(self.formulas.len()) {
+            self.add_formula(field)?;
+        }
+        Ok(())
+    }
+
     pub fn add_formula(&mut self, formula: Formula) -> Result<(), FormulaError> {
         formula.clone().add_to(&mut self.formulas)?;
         // Keep a slot per record for cursor lookup. The renderer treats the
@@ -485,6 +504,33 @@ impl Session {
 
     /// Title shown in the sidebar and header.
     pub fn title(&self) -> String {
+        if let Some(stream) = self.activity.strava {
+            return format!("Strava · #{}", stream.id);
+        }
+        if let Some((code, hash)) = self
+            .activity
+            .file_name
+            .strip_suffix(".fit")
+            .and_then(|n| n.split_once('-'))
+        {
+            if hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()) {
+                if let Some(connector) = fitbox_core::available_connectors()
+                    .into_iter()
+                    .find(|c| c.provider.code() == code)
+                {
+                    let date = self
+                        .activity
+                        .start_time
+                        .map(|t| {
+                            t.with_timezone(&chrono::Local)
+                                .format("%Y-%m-%d · ")
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    return format!("{} · {date}{}", connector.provider.label(), &hash[..8]);
+                }
+            }
+        }
         self.activity.file_name.clone()
     }
 }
@@ -779,6 +825,15 @@ mod tests {
         let descriptor = session.channels.channel("derived:power").unwrap();
         assert_eq!(descriptor.sample_count, n - 1);
         assert_eq!(descriptor.unit, "kW");
+        session
+            .apply_fields(&["power[kW]=power/1000".parse().unwrap()])
+            .unwrap();
+        assert_eq!(
+            session.apply_fields(&["v=speed".parse().unwrap(), "power=1".parse().unwrap()]),
+            Err(FormulaError::Duplicate)
+        );
+        assert_eq!(session.formulas.len(), 1);
+        assert!(session.channels.channel("derived:v").is_none());
         session.remove_formula("power");
         assert!(session.formulas.is_empty());
         assert_eq!(session.series.len(), count);

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use fitbox_core::export::{export_csv_with_fields, export_json_with_fields, export_summary};
 use fitbox_core::{format, Activity, Formula};
 
-const USAGE: &str = "fitbox-cli [--format summary|json|csv|gpx|report] [--out DIR] [--field 'name[unit]=expression']... FILE...\n\
+const USAGE: &str = "fitbox-cli [--format summary|json|csv|gpx|report] [--out DIR] [--fields PRESET.json] [--field 'name[unit]=expression']... FILE...\n\
     report requires --out. Fields are available for json, csv and report.\n\
     Example: fitbox-cli --format report --out reports --field 'kmh[km/h]=speed*3.6' ride.fit";
 
@@ -61,6 +61,19 @@ impl Batch {
                         _ => return Err("missing or unsupported --format".into()),
                     }
                 }
+                Some("--fields") => {
+                    let path = args
+                        .next()
+                        .filter(|s| !s.is_empty() && !s.to_string_lossy().starts_with("--"))
+                        .ok_or("--fields needs a preset file")?;
+                    let fields = fitbox_core::presets::load_fields(Path::new(&path))
+                        .map_err(|err| format!("--fields: {err}"))?;
+                    for field in fields {
+                        field
+                            .add_to(&mut batch.fields)
+                            .map_err(|err| format!("--fields: {err}"))?;
+                    }
+                }
                 Some("--field") => {
                     let field = args
                         .next()
@@ -82,7 +95,7 @@ impl Batch {
             return Err("report requires --out DIR".into());
         }
         if !batch.fields.is_empty() && matches!(batch.format, Format::Summary | Format::Gpx) {
-            return Err("use --field with json, csv or report".into());
+            return Err("use --field or --fields with json, csv or report".into());
         }
         Ok(Some(batch))
     }

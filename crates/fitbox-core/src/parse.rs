@@ -29,15 +29,21 @@ pub enum ParseError {
     Io(#[from] std::io::Error),
     #[error("FIT 解析失败: {0}")]
     Fit(String),
+    #[error("Strava: {0}")]
+    Streams(String),
 }
 
-/// Read and parse a FIT file from disk.
+/// Read a FIT file or a saved Strava stream snapshot from disk.
 pub fn load_activity(path: &Path) -> Result<Activity, ParseError> {
     let bytes = std::fs::read(path)?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| path.to_string_lossy().to_string());
+    if name.to_ascii_lowercase().ends_with(".strava.json") {
+        return crate::connectors::parse_snapshot(name, &bytes)
+            .map_err(|e| ParseError::Streams(e.to_string()));
+    }
     parse_activity(name, &bytes)
 }
 

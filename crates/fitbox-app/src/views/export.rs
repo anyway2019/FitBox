@@ -278,14 +278,14 @@ impl ExportPanel {
                 .when(!self.activity.sessions.is_empty(), |rows| rows.child(row(tr(lang,"运动段", "Sessions"),
                     preview.kept_sessions.to_string(), (self.activity.sessions.len() - preview.kept_sessions).to_string()))))
             .when(!preview.emptied_channels.is_empty(), |el| el.child(notice(tr(lang, "选区内无数据", "Absent in range"), &preview.emptied_channels)))
-            .when(!preview.dropped_content.is_empty(), |el| el.child(notice(tr(lang, "新 FIT 不保留", "Excluded from new FIT"), &preview.dropped_content)))
+            .when(self.activity.strava.is_none() && !preview.dropped_content.is_empty(), |el| el.child(notice(tr(lang, "新 FIT 不保留", "Excluded from new FIT"), &preview.dropped_content)))
             .when(self.activity.parse_warning.is_some(), |el| el.child(div().text_xs().text_color(warning).child(
                 tr(lang, "源文件校验未通过，只能导出已读取的数据。", "Source checksum failed. Only decoded data can be exported."))))
             .when(self.activity.distance_derived_from_gps || self.activity.speed_derived_from_distance, |el| el.child(
                 div().text_xs().text_color(muted).child(tr(lang, "派生距离或速度在打开副本时重新计算。", "Derived distance or speed is recalculated on reload."))))
-            .child(div().text_xs().text_color(muted).child(tr(lang,
+            .when(self.activity.strava.is_none(), |el| el.child(div().text_xs().text_color(muted).child(tr(lang,
                 "新 FIT 保留基础采样通道，按选区重算累计距离和运动段。设备信息及其他原始消息不写入副本。",
-                "The new FIT keeps basic record channels and rebases distance and sessions. Device metadata and other raw messages are omitted.")))
+                "The new FIT keeps basic record channels and rebases distance and sessions. Device metadata and other raw messages are omitted."))))
             .into_any_element()
     }
     pub(super) fn render(&self, lang: Language, cx: &mut Context<AppView>) -> AnyElement {
@@ -426,13 +426,28 @@ impl ExportPanel {
                             .font_semibold()
                             .child(tr(lang, "保存选区", "Save range")),
                     )
-                    .child(save(Output::Fit, cx)),
+                    .when(self.activity.strava.is_none(), |v| {
+                        v.child(save(Output::Fit, cx))
+                    }),
             )
-            .child(div().text_xs().text_color(muted).child(tr(
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(if self.activity.strava.is_some() {
+                        tr(
+                            lang,
+                            "Strava 数据流没有原始 FIT，支持下列格式。",
+                            "Strava streams have no source FIT. Use the formats below.",
+                        )
+                    } else {
+                        tr(
                 lang,
                 "原始 FIT 只读。请选择新的名称，已有文件不会被覆盖。",
                 "The source FIT is read-only. Choose a new name. Existing files are protected.",
-            )))
+            )
+                    }),
+            )
             .child(div().w_full().h(px(1.)).bg(line))
             .child(div().text_sm().font_semibold().child(tr(
                 lang,

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "template": {
+    "id": "short-hills",
+    "name": "4 × 3 min",
+    "steps": [
+      {
+        "name": "Climb",
+        "duration_s": 180,
+        "repeat": 4,
+        "target_power_low": 1.15,
+        "target_power_high": 1.25
+      },
+      {
+        "name": "Recovery",
+        "duration_s": 120,
+        "repeat": 3,
+        "target_hr_low": 0.6,
+        "target_hr_high": 0.8
+      }
+    ]
+  }
+}

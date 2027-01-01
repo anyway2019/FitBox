@@ -38,8 +38,8 @@ pub struct RepeatedRoute {
     pub signature: String,
     pub entry_indices: Vec<usize>,
     pub activity_count: usize,
-    pub total_distance_m: f64,
-    pub fastest_moving_time_s: f64,
+    pub total_distance_m: Option<f64>,
+    pub fastest_moving_time_s: Option<f64>,
 }
 
 pub fn detect_climbs(records: &[Record], min_length_m: f64, min_gain_m: f64) -> Vec<Climb> {
@@ -190,12 +190,15 @@ pub fn repeated_routes(entries: &[LibraryEntry]) -> Vec<RepeatedRoute> {
         .into_iter()
         .filter(|(_, indices)| indices.len() >= 2)
         .map(|(signature, entry_indices)| {
-            let mut total_distance_m = 0.0;
-            let mut fastest_moving_time_s = f64::INFINITY;
+            let mut total_distance_m = None;
+            let mut fastest_moving_time_s: Option<f64> = None;
             for index in &entry_indices {
                 let entry = &entries[*index];
-                total_distance_m += entry.distance_m.max(0.0);
-                fastest_moving_time_s = fastest_moving_time_s.min(entry.moving_time_s.max(1.0));
+                crate::library::add_observation(&mut total_distance_m, entry.distance_m);
+                if let Some(time) = entry.moving_time_s.filter(|t| t.is_finite() && *t > 0.) {
+                    fastest_moving_time_s =
+                        Some(fastest_moving_time_s.map_or(time, |v| v.min(time)));
+                }
             }
             RepeatedRoute {
                 activity_count: entry_indices.len(),
@@ -272,7 +275,7 @@ mod tests {
 
         assert_eq!(repeated.len(), 1);
         assert_eq!(repeated[0].activity_count, 2);
-        assert_eq!(repeated[0].fastest_moving_time_s, 380.0);
+        assert_eq!(repeated[0].fastest_moving_time_s, Some(380.0));
     }
 
     fn entry(
@@ -287,9 +290,9 @@ mod tests {
             sport: "骑行".to_string(),
             start_time: Some("2026-12-19T08:00:00+08:00".to_string()),
             device_name: Some("Edge".to_string()),
-            distance_m,
-            moving_time_s,
-            ascent_m: 100.0,
+            distance_m: Some(distance_m),
+            moving_time_s: Some(moving_time_s),
+            ascent_m: Some(100.0),
             avg_power: Some(180.0),
             max_power: Some(700.0),
             normalized_power: Some(190.0),

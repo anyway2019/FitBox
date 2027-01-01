@@ -123,13 +123,25 @@ pub fn align_channel(
 /// Overview metric differences in a stable display order.
 pub fn compare_metrics(a: &Summary, b: &Summary) -> Vec<MetricDelta> {
     [
-        ("distance", Some(a.distance), Some(b.distance)),
-        ("moving_time", Some(a.moving_time), Some(b.moving_time)),
+        (
+            "distance",
+            a.has_distance.then_some(a.distance),
+            b.has_distance.then_some(b.distance),
+        ),
+        (
+            "moving_time",
+            a.has_motion.then_some(a.moving_time),
+            b.has_motion.then_some(b.moving_time),
+        ),
         ("avg_speed", a.avg_speed, b.avg_speed),
         ("avg_power", a.avg_power, b.avg_power),
         ("normalized_power", a.normalized_power, b.normalized_power),
         ("avg_heart_rate", a.avg_heart_rate, b.avg_heart_rate),
-        ("ascent", Some(a.ascent), Some(b.ascent)),
+        (
+            "ascent",
+            a.has_ascent.then_some(a.ascent),
+            b.has_ascent.then_some(b.ascent),
+        ),
         ("intensity_factor", a.intensity_factor, b.intensity_factor),
         ("tss", a.tss, b.tss),
     ]

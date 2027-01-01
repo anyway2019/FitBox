@@ -21,10 +21,10 @@ pub struct LibraryEntry {
     pub sport: String,
     pub start_time: Option<String>,
     pub device_name: Option<String>,
-    pub distance_m: f64,
-    pub moving_time_s: f64,
+    pub distance_m: Option<f64>,
+    pub moving_time_s: Option<f64>,
     #[serde(default)]
-    pub ascent_m: f64,
+    pub ascent_m: Option<f64>,
     #[serde(default)]
     pub avg_power: Option<f64>,
     #[serde(default)]
@@ -158,9 +158,16 @@ pub fn save_library(index: &LibraryIndex, path: &Path) -> Result<(), LibraryErro
 pub struct EquipmentUsage {
     pub name: String,
     pub activity_count: usize,
-    pub distance_m: f64,
-    pub moving_time_s: f64,
-    pub ascent_m: f64,
+    pub distance_m: Option<f64>,
+    pub moving_time_s: Option<f64>,
+    pub ascent_m: Option<f64>,
+}
+
+/// A group with no observations should stay blank. A recorded zero counts.
+pub(crate) fn add_observation(sum: &mut Option<f64>, value: Option<f64>) {
+    if let Some(value) = value.filter(|n| n.is_finite() && *n >= 0.) {
+        *sum = Some(sum.map_or(value, |s| s + value));
+    }
 }
 
 pub fn equipment_usage(entries: &[LibraryEntry]) -> Vec<EquipmentUsage> {
@@ -175,20 +182,24 @@ pub fn equipment_usage(entries: &[LibraryEntry]) -> Vec<EquipmentUsage> {
         };
         if let Some(usage) = groups.iter_mut().find(|usage| usage.name == name) {
             usage.activity_count += 1;
-            usage.distance_m += entry.distance_m.max(0.0);
-            usage.moving_time_s += entry.moving_time_s.max(0.0);
-            usage.ascent_m += entry.ascent_m.max(0.0);
+            add_observation(&mut usage.distance_m, entry.distance_m);
+            add_observation(&mut usage.moving_time_s, entry.moving_time_s);
+            add_observation(&mut usage.ascent_m, entry.ascent_m);
         } else {
             groups.push(EquipmentUsage {
                 name,
                 activity_count: 1,
-                distance_m: entry.distance_m.max(0.0),
-                moving_time_s: entry.moving_time_s.max(0.0),
-                ascent_m: entry.ascent_m.max(0.0),
+                distance_m: entry.distance_m,
+                moving_time_s: entry.moving_time_s,
+                ascent_m: entry.ascent_m,
             });
         }
     }
-    groups.sort_by(|a, b| b.distance_m.total_cmp(&a.distance_m));
+    groups.sort_by(|a, b| {
+        b.distance_m
+            .partial_cmp(&a.distance_m)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     groups
 }
 
@@ -201,9 +212,9 @@ pub fn upsert_activity(index: &mut LibraryIndex, path: &Path, activity: &Activit
         sport: activity.sport.label().to_string(),
         start_time: activity.start_time.map(|time| time.to_rfc3339()),
         device_name: activity.device_name.clone(),
-        distance_m: summary.distance,
-        moving_time_s: summary.moving_time,
-        ascent_m: summary.ascent,
+        distance_m: summary.has_distance.then_some(summary.distance),
+        moving_time_s: summary.has_motion.then_some(summary.moving_time),
+        ascent_m: summary.has_ascent.then_some(summary.ascent),
         avg_power: summary.avg_power,
         max_power: summary.max_power,
         normalized_power: summary.normalized_power,
@@ -247,9 +258,9 @@ mod tests {
             sport: "骑行".to_string(),
             start_time: Some("2026-12-19T10:20:00+00:00".to_string()),
             device_name: Some("Edge 840".to_string()),
-            distance_m: 42_000.0,
-            moving_time_s: 4_320.0,
-            ascent_m: 420.0,
+            distance_m: Some(42_000.0),
+            moving_time_s: Some(4_320.0),
+            ascent_m: Some(420.0),
             avg_power: Some(210.0),
             max_power: Some(760.0),
             normalized_power: Some(235.0),
@@ -294,9 +305,9 @@ mod tests {
                 sport: "骑行".to_string(),
                 start_time: Some("2026-12-19T08:00:00+00:00".to_string()),
                 device_name: Some("Forerunner".to_string()),
-                distance_m: 12_345.6,
-                moving_time_s: 2_100.0,
-                ascent_m: 234.0,
+                distance_m: Some(12_345.6),
+                moving_time_s: Some(2_100.0),
+                ascent_m: Some(234.0),
                 avg_power: Some(190.0),
                 max_power: Some(640.0),
                 normalized_power: Some(205.0),

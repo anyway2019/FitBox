@@ -2,6 +2,24 @@
 
 All notable changes to FitBox are documented here.
 
+## [0.1.5] - 2027-01-01
+
+### Highlights
+
+- Preview FIT, FIT.GZ and ZIP exports from Strava, Garmin Connect and Intervals.icu. Choose which activities to save locally. Repeated imports from the same platform reuse identical files.
+- Save and load formula presets in Analysis. Set a default for newly opened activities or use the same JSON file with `--fields` in the source-built CLI.
+- Import a workout plan or save a built-in template as JSON. Review intervals against your own durations, repeats and power or heart rate targets.
+
+### Data quality
+
+- Missing distance, moving time and ascent stay distinct from measured zeroes in activity summaries, comparisons and library trends.
+- Strava streams retain their source and identify estimated power. Use a platform export when you need the original FIT file.
+
+### Online imports
+
+- Online access is optional and off by default. Fetch one activity with an existing Strava access token, an Intervals.icu API key or authorized Garmin Activity API access. FitBox does not store credentials.
+- Import tests used simulated platform responses. Live account authorization still needs verification.
+
 ## [0.1.4] - 2026-12-31
 
 ### Highlights

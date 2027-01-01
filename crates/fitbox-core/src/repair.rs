@@ -261,6 +261,7 @@ pub fn activity_for_range(
         _ => None,
     };
     Ok(Activity {
+        strava: activity.strava,
         file_name: activity.file_name.clone(),
         file_size: activity.file_size,
         start_time: Some(records[0].timestamp),

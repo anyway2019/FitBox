@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "fields": [
+    "kmh[km/h]=speed*3.6",
+    "wkg[W/kg]=power/weight_kg",
+    "slope[%]=grade(30m)"
+  ]
+}

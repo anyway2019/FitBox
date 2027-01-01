@@ -1,7 +1,9 @@
 //! The application window: activity list, tabs, and every analysis panel.
 
+mod cloud;
 mod export;
 mod fields;
+mod preset;
 mod workout;
 
 use std::collections::HashSet;
@@ -127,13 +129,23 @@ pub struct AppView {
     /// Whether the project panel shows the M0.4/M0.5 status cards.
     project_status_expanded: bool,
     export: Option<export::ExportPanel>,
+    cloud: Option<cloud::CloudPanel>,
     field_editor: Option<fields::FieldEditor>,
+    default_fields: Vec<fitbox_core::Formula>,
+    field_status: Option<preset::Notice>,
     workout_template: usize,
+    imported_workout: Option<fitbox_core::IntervalTemplate>,
+    workout_status: Option<preset::Notice>,
 }
 
 impl AppView {
     pub fn new(files: Vec<PathBuf>, cx: &mut Context<Self>) -> AppView {
         let library_path = fitbox_core::default_library_path();
+        let defaults = library_path
+            .as_deref()
+            .map(fitbox_core::presets::load_default_fields)
+            .transpose();
+        let field_status = defaults.is_err().then_some(preset::Notice::DefaultError);
         let library_index = library_path
             .as_deref()
             .map(fitbox_core::load_library)
@@ -174,8 +186,13 @@ impl AppView {
             search_query: String::new(),
             project_status_expanded: false,
             export: None,
+            cloud: None,
             field_editor: None,
+            default_fields: defaults.ok().flatten().unwrap_or_default(),
+            field_status,
             workout_template: 0,
+            imported_workout: None,
+            workout_status: None,
         };
         let startup_paths = if files.is_empty() {
             view.library_index
@@ -205,8 +222,7 @@ impl AppView {
     fn load_file(&mut self, path: &Path, cx: &mut Context<Self>) {
         match fitbox_core::load_activity(path) {
             Ok(activity) => {
-                let library_activity = activity.clone();
-                fitbox_core::upsert_activity(&mut self.library_index, path, &library_activity);
+                fitbox_core::upsert_activity(&mut self.library_index, path, &activity);
                 self.push_activity(activity, cx);
                 self.save_library();
                 cx.notify();
@@ -261,7 +277,8 @@ impl AppView {
             .map(|time| time.to_rfc3339())
             .unwrap_or_default();
         let values = [
-            session.title(),
+            session.title().to_ascii_lowercase(),
+            session.activity.file_name.to_ascii_lowercase(),
             sport.to_ascii_lowercase(),
             session
                 .activity
@@ -275,10 +292,15 @@ impl AppView {
     }
 
     fn push_activity(&mut self, activity: Activity, cx: &mut Context<Self>) {
-        let session = Session::new(activity);
+        let mut session = Session::new(activity);
+        if session.apply_fields(&self.default_fields).is_err() {
+            self.field_status = Some(preset::Notice::DefaultError);
+        }
         let duration = session.duration;
         self.sessions.push(session);
         self.selected = Some(self.sessions.len() - 1);
+        self.cloud = None;
+        self.field_editor = None;
         self.export = None;
         self.scope = None;
         self.cursor = None;
@@ -297,7 +319,12 @@ impl AppView {
                 .extension()
                 .map(|ext| ext.eq_ignore_ascii_case("fit"))
                 .unwrap_or(false);
-            if is_fit && path.is_file() {
+            let snapshot = path.file_name().is_some_and(|n| {
+                n.to_string_lossy()
+                    .to_ascii_lowercase()
+                    .ends_with(".strava.json")
+            });
+            if (is_fit || snapshot) && path.is_file() {
                 self.load_file(path, cx);
             }
         }
@@ -313,6 +340,7 @@ impl AppView {
                     rfd::FileDialog::new()
                         .set_title(title)
                         .add_filter(filter, &["fit"])
+                        .add_filter("Strava (*.strava.json)", &["json"])
                         .pick_files()
                 })
                 .await;
@@ -329,6 +357,7 @@ impl AppView {
         };
         let duration = session.duration;
         self.selected = Some(index);
+        self.cloud = None;
         self.export = None;
         self.field_editor = None;
         self.scope = None;
@@ -830,7 +859,7 @@ impl AppView {
 
     fn channel_tint(source: ChannelSource) -> Hsla {
         match source {
-            ChannelSource::Native => theme::hex(theme::SPEED),
+            ChannelSource::Native | ChannelSource::Strava => theme::hex(theme::SPEED),
             ChannelSource::Developer => theme::hex(0xA78BFA),
             ChannelSource::Hrv => theme::hex(theme::HEART_RATE),
             ChannelSource::Derived => theme::hex(theme::CADENCE),
@@ -1182,9 +1211,9 @@ impl AppView {
             let title = i18n::health_issue_label(language, issue.code).to_string();
             let detail = health_issue_detail(language, issue, health);
             let body = if language == Language::Chinese {
-                format!("{} · 点击进入 FIT 数据健康中心", detail)
+                format!("{} · 点击进入数据健康中心", detail)
             } else {
-                format!("{} · open FIT Data health for evidence", detail)
+                format!("{} · open Data health for evidence", detail)
             };
             cards.push(Self::insight_card(
                 "insight-health",
@@ -1478,7 +1507,7 @@ impl AppView {
         };
         let mut first_row = vec![Self::metric_tile(
             i18n::tr(language, "累计爬升", "Ascent"),
-            format::elevation(s.ascent),
+            optional(s.has_ascent.then_some(s.ascent), format::elevation),
             "m",
             cx,
             compact,
@@ -1556,7 +1585,7 @@ impl AppView {
                                     .when(compact, |this| this.text_xl())
                                     .when(!compact, |this| this.text_2xl())
                                     .font_semibold()
-                                    .child(format::distance_km(s.distance)),
+                                    .child(distance_label(s)),
                             )
                             .child(div().text_sm().text_color(muted).child("km")),
                     ),
@@ -1566,7 +1595,7 @@ impl AppView {
                     .gap_4()
                     .child(Self::metric_tile(
                         i18n::tr(language, "移动时间", "Moving time"),
-                        format::duration(s.moving_time),
+                        moving_label(s),
                         "",
                         cx,
                         compact,
@@ -1642,7 +1671,11 @@ impl AppView {
                                     .bg(theme::hex(theme::ACCENT).opacity(0.14))
                                     .text_xs()
                                     .text_color(theme::hex(theme::ACCENT))
-                                    .child("FIT"),
+                                    .child(if session.activity.strava.is_some() {
+                                        "Strava"
+                                    } else {
+                                        "FIT"
+                                    }),
                             ),
                     ),
             )
@@ -2894,7 +2927,14 @@ impl AppView {
 
         let declared_sessions = activity.sessions.len();
         let session_count = declared_sessions.max(1);
-        let session_detail = if declared_sessions > 0 {
+        let session_detail = if activity.strava.is_some() {
+            i18n::tr(
+                language,
+                "Strava 数据流，单段显示",
+                "Strava streams, shown as one segment",
+            )
+            .into()
+        } else if declared_sessions > 0 {
             if language == Language::Chinese {
                 format!("文件中声明 {declared_sessions} 个 session")
             } else {
@@ -2940,7 +2980,14 @@ impl AppView {
                 i18n::tr(language, "数据质量", "Data quality"),
                 health.quality_score.to_string(),
                 "%",
-                if language == Language::Chinese {
+                if activity.strava.is_some() {
+                    i18n::tr(
+                        language,
+                        "来源为 Strava 活动数据流",
+                        "Source is Strava activity streams",
+                    )
+                    .into()
+                } else if language == Language::Chinese {
                     format!(
                         "{} 个原生 · {} 个开发者通道",
                         health.native_channels, health.developer_channels
@@ -3134,8 +3181,8 @@ impl AppView {
                                     "S{} · {} · {} · {} km",
                                     segment.index + 1,
                                     i18n::sport_label(language, segment.sport),
-                                    format::duration(segment.summary.moving_time),
-                                    format::distance_km(segment.summary.distance)
+                                    moving_label(&segment.summary),
+                                    distance_label(&segment.summary)
                                 ))
                                 .into_any_element()
                         })),
@@ -3238,7 +3285,14 @@ impl AppView {
             .filter(|channel| channel.has_data())
             .count();
 
-        let summary = if language == Language::Chinese {
+        let summary = if activity.strava.is_some() {
+            i18n::tr(
+                language,
+                "平台数据流不包含原始 FIT 消息。",
+                "Platform streams contain no raw FIT messages.",
+            )
+            .into()
+        } else if language == Language::Chinese {
             format!(
                 "共 {} 条消息、{} 个字段，文件大小 {}",
                 activity.raw_messages.len(),
@@ -3404,12 +3458,13 @@ impl AppView {
                             h_flex()
                                 .gap_2()
                                 .child(div().text_xs().child(format!("{}×", trend.activity_count)))
-                                .child(
-                                    div().text_xs().child(format!(
+                                .child(div().text_xs().child(format!(
                                         "{} km",
-                                        format::distance_km(trend.distance_m)
-                                    )),
-                                )
+                                        trend
+                                            .distance_m
+                                            .map(format::distance_km)
+                                            .unwrap_or_else(|| "--".into())
+                                    )))
                                 .child(div().text_xs().child(power)),
                         )
                         .into_any_element()
@@ -3523,9 +3578,12 @@ impl AppView {
                                         div().text_xs().child(format!("{}×", usage.activity_count)),
                                     )
                                     .child(div().text_xs().child(format!(
-                                        "{} km",
-                                        format::distance_km(usage.distance_m)
-                                    ))),
+                                            "{} km",
+                                            usage
+                                                .distance_m
+                                                .map(format::distance_km)
+                                                .unwrap_or_else(|| "--".into())
+                                        ))),
                             )
                             .into_any_element()
                     }))
@@ -3702,10 +3760,6 @@ impl AppView {
                 "fitbox-cli supports batch reports and --field formulas",
             )))
             .into_any_element();
-        let cloud_count = fitbox_core::available_connectors()
-            .iter()
-            .filter(|connector| connector.enabled)
-            .count();
         let cloud_card = v_flex()
             .w_full()
             .gap_1()
@@ -3730,16 +3784,7 @@ impl AppView {
                             .child(i18n::tr(language, "可选", "Optional")),
                     ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(if language == Language::Chinese {
-                        format!("{cloud_count} 个连接器已启用")
-                    } else {
-                        format!("{cloud_count} connectors enabled")
-                    }),
-            )
+            .child(self.cloud_button("project-cloud", cx))
             .into_any_element();
         let training_templates = fitbox_core::builtin_templates().len();
         let training_card = v_flex()
@@ -3831,15 +3876,17 @@ impl AppView {
                     .child(
                         h_flex()
                             .gap_4()
-                            .child(div().text_xs().text_color(muted).child(format!(
-                                "{} km",
-                                format::distance_km(session.summary.distance)
-                            )))
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(muted)
-                                    .child(format::duration(session.summary.moving_time)),
+                                    .child(format!("{} km", distance_label(&session.summary))),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(moving_label(&session.summary)),
                             )
                             .child(
                                 div()
@@ -3929,8 +3976,8 @@ impl AppView {
                                         format!(
                                             "{} · {} · {} km",
                                             i18n::sport_label(language, session.activity.sport),
-                                            format::duration(session.summary.moving_time),
-                                            format::distance_km(session.summary.distance)
+                                            moving_label(&session.summary),
+                                            distance_label(&session.summary)
                                         ),
                                     )),
                             ),
@@ -4162,7 +4209,7 @@ impl AppView {
             .bg(cx.theme().tab_bar)
             .children(Tab::ALL.iter().enumerate().map(|(index, tab)| {
                 let tab = *tab;
-                let selected = self.export.is_none() && tab == self.tab;
+                let selected = self.cloud.is_none() && self.export.is_none() && tab == self.tab;
                 div()
                     .id(("tab", index))
                     .role(Role::Button)
@@ -4186,6 +4233,7 @@ impl AppView {
                     .child(tab.label(self.language))
                     .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                         this.export = None;
+                        this.cloud = None;
                         this.tab = tab;
                         cx.notify();
                     }))
@@ -4323,7 +4371,7 @@ impl AppView {
                     .items_center()
                     .gap_3()
                     .child(self.tab_bar(cx))
-                    .when(has_multiple_segments, |this| {
+                    .when(has_multiple_segments && self.cloud.is_none(), |this| {
                         this.child(self.scope_selector(cx))
                     }),
             )
@@ -4331,17 +4379,22 @@ impl AppView {
                 h_flex()
                     .items_center()
                     .gap_2()
-                    .when(zoomed && self.export.is_none(), |this| {
-                        this.child(
-                            Button::new("reset-zoom-header")
-                                .label(i18n::tr(self.language, "重置缩放", "Reset zoom"))
-                                .outline()
-                                .small()
-                                .on_click(cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                    this.reset_zoom(cx)
-                                })),
-                        )
-                    })
+                    .when(
+                        zoomed && self.export.is_none() && self.cloud.is_none(),
+                        |this| {
+                            this.child(
+                                Button::new("reset-zoom-header")
+                                    .label(i18n::tr(self.language, "重置缩放", "Reset zoom"))
+                                    .outline()
+                                    .small()
+                                    .on_click(cx.listener(
+                                        |this, _event: &ClickEvent, _window, cx| {
+                                            this.reset_zoom(cx)
+                                        },
+                                    )),
+                            )
+                        },
+                    )
                     .child(
                         div()
                             .id("language-toggle")
@@ -4360,7 +4413,7 @@ impl AppView {
                                 cx.notify();
                             })),
                     )
-                    .when(self.current().is_some(), |row| {
+                    .when(self.current().is_some() && self.cloud.is_none(), |row| {
                         row.child(
                             Button::new("export-toggle")
                                 .small()
@@ -4504,8 +4557,8 @@ impl AppView {
                             i18n::tr(self.language, "通道时间轴", "Channel timeline"),
                             i18n::tr(
                                 self.language,
-                                "原生、开发者与派生字段 · 十字准星联动",
-                                "Native, developer and derived fields · synced crosshair",
+                                "通道标注数据来源 · 十字准星联动",
+                                "Channel sources · synced crosshair",
                             ),
                             cx,
                         ))
@@ -5165,13 +5218,16 @@ impl AppView {
                                 self.language,
                                 "支持拖拽 FIT 文件到窗口，或点击项目面板右上角 +",
                                 "Drag a FIT file into the window or click + in the Project panel",
-                            ))),
+                            )))
+                            .child(self.cloud_button("empty-cloud", cx)),
                     ),
             )
             .into_any_element()
     }
     fn main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let content = if self.current().is_none() {
+        let content = if let Some(panel) = &self.cloud {
+            panel.render(self.language, self.tz_offset, cx)
+        } else if self.current().is_none() {
             self.empty_state(cx)
         } else if let Some(panel) = &self.export {
             panel.render(self.language, cx)
@@ -5194,6 +5250,22 @@ impl AppView {
             .child(self.header(cx))
             .child(content)
             .into_any_element()
+    }
+}
+
+fn distance_label(s: &fitbox_core::metrics::Summary) -> String {
+    if s.has_distance {
+        format::distance_km(s.distance)
+    } else {
+        "--".into()
+    }
+}
+
+fn moving_label(s: &fitbox_core::metrics::Summary) -> String {
+    if s.has_motion {
+        format::duration(s.moving_time)
+    } else {
+        "--".into()
     }
 }
 
@@ -5321,7 +5393,7 @@ fn signed_percent(value: f64) -> String {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_search_input(window, cx);
-        if self.export.is_none() {
+        if self.export.is_none() && self.cloud.is_none() {
             self.request_map_tiles(cx);
         }
         v_flex()

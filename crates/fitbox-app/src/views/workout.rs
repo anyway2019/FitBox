@@ -9,18 +9,18 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _};
 use gpui_kit::*;
 
-use super::{AppView, Tab};
+use super::{preset::Action, AppView, Tab};
 use crate::i18n::{tr, Language};
 use crate::session::Session;
 use crate::theme;
 
-fn name(lang: Language, step: &str) -> &'static str {
+fn name(lang: Language, step: &str) -> &str {
     match step {
         "Threshold" => tr(lang, "阈值", "Threshold"),
         "Recovery" => tr(lang, "恢复", "Recovery"),
         "VO2max" => "VO₂max",
         "Tempo" => tr(lang, "节奏", "Tempo"),
-        _ => "--",
+        _ => step,
     }
 }
 
@@ -46,7 +46,9 @@ impl AppView {
     ) -> AnyElement {
         let lang = self.language;
         let muted = cx.theme().muted_foreground;
-        let templates = builtin_templates();
+        let mut templates = builtin_templates();
+        let builtins = templates.len();
+        templates.extend(self.imported_workout.clone());
         let template = &templates[self.workout_template];
         let mut header = h_flex().w_full().items_center().flex_wrap().gap_2().child(
             div().text_sm().font_semibold().mr_2().child(tr(
@@ -58,9 +60,14 @@ impl AppView {
         for (index, t) in templates.iter().enumerate() {
             let button = Button::new(("workout-template", index))
                 .small()
-                .label(name(lang, &t.steps[0].name))
+                .label(if index == builtins {
+                    t.name.clone()
+                } else {
+                    name(lang, &t.steps[0].name).to_string()
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.workout_template = index;
+                    this.workout_status = None;
                     cx.notify();
                 }));
             header = header.child(if index == self.workout_template {
@@ -69,6 +76,26 @@ impl AppView {
                 button.outline()
             });
         }
+        let selected = template.clone();
+        header = header
+            .child(
+                Button::new("load-workout")
+                    .outline()
+                    .small()
+                    .label(tr(lang, "导入计划", "Load plan"))
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.pick_preset(Action::OpenWorkout, cx)),
+                    ),
+            )
+            .child(
+                Button::new("save-workout")
+                    .outline()
+                    .small()
+                    .label(tr(lang, "另存模板", "Save template"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pick_preset(Action::SaveWorkout(selected.clone()), cx)
+                    })),
+            );
         let mut panel = v_flex()
             .p_3()
             .rounded_md()
@@ -77,15 +104,27 @@ impl AppView {
             .bg(cx.theme().tab_bar)
             .gap_2()
             .child(header);
+        if let Some(status) = &self.workout_status {
+            panel = panel.child(div().text_xs().text_color(muted).child(status.label(lang)));
+        }
+        if self.workout_template == builtins && !template.description.is_empty() {
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(template.description.clone()),
+            );
+        }
         let max_hr = tr(lang, "最大心率", "max HR");
         for step in &template.steps {
             panel = panel.child(div().text_xs().child(format!(
-                "{}  {} × {}     ·     {} FTP     /     {} {max_hr}",
+                "{}  {} × {}     ·     {} FTP     /     {} {max_hr}{}",
                 name(lang, &step.name),
                 step.repeat,
                 format::duration(step.duration_s),
                 target(step.target_power_low, step.target_power_high),
                 target(step.target_hr_low, step.target_hr_high),
+                step.cadence.map_or_else(String::new, |c| format!("    ·    {c} rpm")),
             )));
         }
         if self.scope.is_none() && session.segments.len() > 1 {

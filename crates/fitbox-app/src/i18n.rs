@@ -138,6 +138,7 @@ pub fn heart_rate_zone_name(language: Language, index: usize) -> &'static str {
 pub fn channel_source_label(language: Language, source: ChannelSource) -> &'static str {
     match source {
         ChannelSource::Native => tr(language, "原生", "Native"),
+        ChannelSource::Strava => "Strava",
         ChannelSource::Developer => tr(language, "开发者", "Developer"),
         ChannelSource::Hrv => "HRV",
         ChannelSource::Derived => tr(language, "推导", "Derived"),

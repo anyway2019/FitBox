@@ -77,6 +77,10 @@ impl Athlete {
 #[derive(Debug, Clone, Default)]
 pub struct Summary {
     pub record_count: usize,
+    /// Distinguish a measured zero from a missing total in sparse activities.
+    pub has_distance: bool,
+    pub has_motion: bool,
+    pub has_ascent: bool,
     pub elapsed_time: f64,
     pub moving_time: f64,
     pub distance: f64,
@@ -599,14 +603,21 @@ pub fn grade_series(records: &[Record], window_m: f64) -> Vec<Option<f64>> {
 pub fn summarize_records(records: &[Record]) -> Summary {
     let n = records.len();
     let full = (0, n);
-    let distance = records.last().and_then(|r| r.distance).unwrap_or(0.0)
-        - records.first().and_then(|r| r.distance).unwrap_or(0.0);
+    let measured_distance = crate::repair::distance_span(records);
+    let distance = measured_distance.unwrap_or_default();
     let (ascent, descent) = elevation_gain(records, 1.0);
     let elapsed_time =
         records.last().map(|r| r.t).unwrap_or(0.0) - records.first().map(|r| r.t).unwrap_or(0.0);
     let moving = moving_time(records, 0.5);
     Summary {
         record_count: n,
+        has_distance: measured_distance.is_some(),
+        has_motion: records.windows(2).any(|pair| {
+            let [a, b] = [&pair[0], &pair[1]];
+            b.t > a.t
+                && (a.speed.is_some() || b.speed.is_some() || a.distance.zip(b.distance).is_some())
+        }),
+        has_ascent: records.iter().filter_map(|r| r.altitude).nth(1).is_some(),
         elapsed_time,
         moving_time: moving,
         distance: distance.max(0.0),
@@ -655,6 +666,7 @@ pub fn summarize_slice(
     }
     if let Some(ascent) = session.total_ascent {
         summary.ascent = ascent;
+        summary.has_ascent = true;
     }
     if let Some(descent) = session.total_descent {
         summary.descent = descent;
@@ -662,6 +674,7 @@ pub fn summarize_slice(
     if summary.distance <= 0.0 {
         if let Some(distance) = session.total_distance {
             summary.distance = distance;
+            summary.has_distance = true;
         }
     }
     if summary.elapsed_time <= 0.0 {
@@ -672,6 +685,7 @@ pub fn summarize_slice(
     if summary.moving_time <= 0.0 {
         if let Some(timer) = session.total_timer_time {
             summary.moving_time = timer;
+            summary.has_motion = true;
         }
     }
 
@@ -689,5 +703,10 @@ pub fn summarize_slice(
 
 /// Summary of an activity, merging file totals and athlete thresholds.
 pub fn summarize(activity: &Activity, athlete: &Athlete) -> Summary {
-    summarize_slice(&activity.records, activity.session.as_ref(), athlete)
+    let session = match activity.sessions.as_slice() {
+        [] => activity.session.as_ref(),
+        [session] => Some(session),
+        _ => None,
+    };
+    summarize_slice(&activity.records, session, athlete)
 }

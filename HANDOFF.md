@@ -29,7 +29,7 @@
 - 默认中文，支持英文切换；保留中文 README 默认、英文 README 链接。
 - 地图使用无需 API Key 的公共瓦片源；网络失败时可降级，不出现付费 Key 水印。
 
-### 1.2 当前阶段目标（v0.1.4 已发布，后续 Milestone 0.5 · Moat）
+### 1.2 当前阶段目标（发布包含 M0.5 补全内容的 v0.1.5）
 
 2026-12-31 用户确认“接着完成 M0.4 的裁剪预览、另存与导出”，验收见 §7.5。接着要求提交并推送这版，继续推进 M0.5。下列 M0.4 清单为历史背景。
 
@@ -44,7 +44,8 @@
 
 ### 1.3 用户指令与历史授权
 
-- 2026-12-31 最新指令“打个 v0.1.4 标签，推送一版 release并且改为只要推送release就触发 GitHub Release 打包。”本次允许提交发布配置与版本、打标签、推送和发布 GitHub Release。
+- 2027-01-01 最新指令“把这版 commit 并 push，然后推送 release 分支，发个 v0.1.5”，允许提交、推送 main 和 release、打 v0.1.5 标签并发布 GitHub Release。
+- 2026-12-31 指令“打个 v0.1.4 标签，推送一版 release并且改为只要推送release就触发 GitHub Release 打包。”验收见 §7.8。
 - 之前的指令“推送然后推送release分支”已将 §2.19 的 M0.5 改动提交并推送到 `origin/main` 和 `origin/release`。
 - 此前的指令“把这版 commit 并 push，然后继续推进 M0.5 的里程碑”已完成 M0.4 的推送，见 §2.19。
 
@@ -404,7 +405,19 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 - [FitBox v0.1.4](https://github.com/anyway2019/FitBox/releases/tag/v0.1.4) 已正式发布，UTC 时间 2026-12-31 16:07:28，本机时间 2027-01-01 00:07:28。CI 运行 `52994191728` 全部成功，三种系统共 5 个文件。版本提交和 release 分支保留在 `8a11bc5`，仅 main 追加本次验收记录，避免再触发打包。
 
-## 3. 当前唯一活动任务：v0.1.4 发布和分支触发验收已完成，等待新指令
+### 2.22 M0.5 剩余功能（2027-01-01）
+
+- `crates/fitbox-core/Cargo.toml`、`Cargo.lock`、`connectors.rs` 和 `connectors/{archive,remote,strava}.rs` 增加显式只读导入、压缩包预览和按内容去重。模型、解析、通道、裁剪与报告保留 Strava 来源，桌面导出不允许将平台数据流写为原始 FIT。
+- `fitbox-app/src/views/{cloud,preset,fields,workout,export}.rs`、`views.rs`、`session.rs`、`i18n.rs` 接入导入确认、活动库重载、公式预设、显式默认字段与自定义计划。平台读请求使用用户已有的临时访问令牌或个人 API Key，不持久化凭据，没有登录、自动刷新或上传功能。
+- `fitbox-core/src/presets.rs`、`presets/files.rs`、`training.rs` 增加版本化 JSON 和校验。`metrics.rs`、`compare.rs`、`library.rs`、`trends.rs`、`routes.rs` 区分缺失与实测零值。活动库、周趋势、装备和重复路线中可能缺失的总量改用 Option，可读原有数值型 JSON。
+- `fitbox-cli/src/main.rs` 和 `tests/batch.rs` 接入 `--fields` 预设，`fitbox-core/tests/workout_replay.rs` 支持本地设备样本重放。中英文 README、`docs/examples/{fields,workout}.json` 补充用法。基线 main `7fb1b67`，本块结束时暂未提交，后续发版见 §2.23。历史 React 项目未动。
+
+### 2.23 发布 v0.1.5（2027-01-01）
+
+- 用户授权发布 §2.22 的改动。发布前 `git status --short` 和 `git log -1 --oneline` 与交接一致，`git ls-remote` 核对远程 main 为 `7fb1b67`、release 为 `8a11bc5`，尚无 v0.1.5 标签。上一版为正式版 v0.1.4。
+- 根 `Cargo.toml` 和 `Cargo.lock` 中的三个工作区包同步至 0.1.5，`CHANGELOG.md` 添加本版说明。沿用现有仅推送 release 触发的工作流。
+
+## 3. 当前唯一活动任务：提交、推送并发布 FitBox v0.1.5
 
 用户指定的裁剪预览、另存与导出已实现并验证，证据见 §2.18、§7.5。M0.5 以产品方案 §9 和 §2.11–2.15 的已实现范围为起点。
 
@@ -447,11 +460,11 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-本次发布验收见 §7.8。以后每次向 `release` 分支推送都会自动打包和发布，只有 `main` 或标签变更不会启动发布作业。下次正式发版先更新工作区版本、锁文件和 CHANGELOG。以下 M0.5 后续事项留待新指令。
+从 main 的 `7fb1b67` 发布本轮 M0.5 版本。核对测试和构建，提交并推送 main，再将该提交推送至 release 和 v0.1.5 标签，验证自动发布结果。验收记录只推送到 main，避免再次触发发布。
 
-1. §2.19 本地分析和批量报告实现及验证见 §7.6。下一步继续 M0.5，优先用真实设备的不同采样间隔和多运动文件复核公式与训练回顾，评估公式预设的本地保存与复用。当前公式仅在活动打开期间有效。
-2. §2.14 的可选云导入仍只有默认关闭的连接器元数据，尚未接入或验证实际平台授权和导入。不将当前进度记作 M0.5 全部完成。
-3. 本次分支同步见 §2.20 和 §7.7。后续独立提交、推送、创建 GitHub Release 或清理交付物均按用户新指令执行。
+1. M0.5 实现与离线验收见 §2.22、§7.9。桌面重启后的默认公式、活动库恢复、导入标题及稀疏 Strava 数据的界面仍待复核。
+2. 在线导入已接入桌面。真实账号授权、权限和响应仍待联调，凭据只在客户端输入，不要写入交接或仓库。
+3. 发布过程记录在 §2.23、§7.10，历史交付物保留。
 
 ---
 
@@ -656,6 +669,20 @@ cargo run -p fitbox-core --example make_smoke
 - [x] `gh run view 52994191728` 返回 completed / success，version、windows、linux、macos、release 全部成功。`gh release view v0.1.4` 确认目标为 `8a11bc5`、非草稿、非预发布，正文与 CHANGELOG 中 0.1.4 条目一致。`gh release view` 确认最新版本为 v0.1.4。
 - [x] 用 `gh release download v0.1.4` 下载到 `target\release-checks\v0.1.4`。Windows x86_64 安装包与便携 ZIP、Linux x86_64 tar.gz 与 amd64 DEB、macOS arm64 DMG 的大小及 `Get-FileHash -Algorithm SHA256` 全部与 GitHub 资产元数据一致。ZIP 内程序版本 0.1.4，`tar.exe` 核对 Linux 可执行文件和 DEB control 的版本 0.1.4，DMG 尾标识为 koly。
 - [x] `Get-AuthenticodeSignature` 显示 Windows 安装包及便携程序均为 NotSigned。本轮未更改证书或签名配置。没有在实际系统上安装这 5 个发布包，跨平台安装及运行待验证。
+
+### 7.9 M0.5 补全验收
+
+- [x] PowerShell 加载 `. .\scripts\vsenv.ps1` 后执行 `cargo check -p fitbox-core` 拉取依赖，`cargo test --locked --offline -p fitbox-core connectors:: --quiet` 8 项通过。验证本地压缩包、只读请求与错误处理、来源、重载、去重和禁止覆盖，平台响应使用离线样本。
+- [x] `cargo test -p fitbox-core -p fitbox-cli --locked --offline --quiet` 阶段通过 83 项。用 `FITBOX_REPLAY_FILES` 指定 3 份 fitparser 样本、2 份本地活动和 smoke-multisport，执行 `cargo test --locked --offline -p fitbox-core --test workout_replay -- --nocapture`，共 10,002 条记录、11 个分段，其中一份有 5 个分段。逐段公式、坡度、时间加权均值和训练回顾断言通过，前后 Get-FileHash 一致。
+- [x] Windows 隔离目录 `target\fitbox-smoke\m05-final-0101-122345`，设置 `FITBOX_LIBRARY_FILE`。实测 ZIP 预览、逐项确认、两项入库，默认速度公式写入独立文件，合并双字段 JSON 后三条曲线各有 3600 条样本。自定义计划导入、英文切换和另存 workout.json 成功。初次 Clippy 检查仅有原有的 Core 10、App 12 条警告。
+- [x] 修正平台来源、标题和缺测统计后，PowerShell 加载 VS 环境执行 `cargo fmt --all`、`cargo test --workspace --locked --offline --quiet`（88 项通过）、`cargo build --locked --offline -p fitbox-app -p fitbox-cli --message-format short` 成功。使用 CLI `--format report --fields docs/examples/fields.json --field 'kw[kW]=power/1000'` 生成骑行、多运动、模拟稀疏 Strava 三份报告，均有四个派生字段，稀疏样本距离为空、功率标为 Estimated。
+- [ ] 新版隔离程序 `fitbox-review.exe` 已启动，用户停止 Computer Use，重启后界面验收未完成。Clippy 和差异检查复跑结果见 §7.10。
+- [ ] 用用户在客户端自行授权的账号联调各平台。Garmin 在线接口需要开发者计划权限。
+
+### 7.10 v0.1.5 发布验收
+
+- [x] PowerShell 加载 `. .\scripts\vsenv.ps1`，`cargo metadata --locked --offline --no-deps --format-version 1` 显示三个包均为 0.1.5。首次格式检查发现 `views.rs` 中两处布局代码需重新格式化，执行 `cargo fmt --all` 后 `cargo fmt --all -- --check`、`cargo check --workspace --locked --offline`、`cargo test --workspace --locked --offline --quiet`（88 项）和 `git diff --check` 通过。
+- [x] 本地 `cargo-clippy.exe clippy --workspace --all-targets --locked --offline --message-format short` 成功，仍有 Core 10 条、App 12 条既有警告。隔离目录 `target\release-check-015-0101-123441` 中执行 `scripts/release-info.ps1`，确认提取本版 CHANGELOG、标签 v0.1.5、prerelease=false。
 
 ## 8. 长时间任务 / 多次上下文压缩的防丢失方案
 
