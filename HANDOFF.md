@@ -2,7 +2,7 @@
 
 > 最后更新：2027-01-01
 > 工作区：`D:\fork\FitBox`
-> 分支 / 发版基线：`release` / `8a11bc5`（v0.1.4），功能提交 `431efbc`。发版后交接记录只同步 `main`，见 §2.21。
+> 分支 / 发版基线：`release` / `fa93d69`（v0.1.5）。发版后交接记录只同步 `main`，见 §2.23。
 > 本文件是长任务的**唯一持久事实源**。进入新上下文或上下文压缩恢复后，先读 `AGENTS.md` 与本文件，再决定下一步；不要从旧聊天记录猜当前状态。
 
 ---
@@ -29,7 +29,7 @@
 - 默认中文，支持英文切换；保留中文 README 默认、英文 README 链接。
 - 地图使用无需 API Key 的公共瓦片源；网络失败时可降级，不出现付费 Key 水印。
 
-### 1.2 当前阶段目标（发布包含 M0.5 补全内容的 v0.1.5）
+### 1.2 当前阶段目标（包含 M0.5 补全内容的 v0.1.5 已发布）
 
 2026-12-31 用户确认“接着完成 M0.4 的裁剪预览、另存与导出”，验收见 §7.5。接着要求提交并推送这版，继续推进 M0.5。下列 M0.4 清单为历史背景。
 
@@ -416,8 +416,12 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 - 用户授权发布 §2.22 的改动。发布前 `git status --short` 和 `git log -1 --oneline` 与交接一致，`git ls-remote` 核对远程 main 为 `7fb1b67`、release 为 `8a11bc5`，尚无 v0.1.5 标签。上一版为正式版 v0.1.4。
 - 根 `Cargo.toml` 和 `Cargo.lock` 中的三个工作区包同步至 0.1.5，`CHANGELOG.md` 添加本版说明。沿用现有仅推送 release 触发的工作流。
+- 38 个文件通过 `git diff --cached --check`，执行 `git commit -m "feat: release FitBox v0.1.5 with activity imports, formula presets and workout plans"` 得到 `fa93d69b955518c28cd65eb01f000bad30e6ca0b`。先执行 `git push --no-follow-tags origin refs/heads/main:refs/heads/main`，再创建附注标签 `git tag -a v0.1.5 fa93d69 -m "FitBox v0.1.5"`。使用 `git push --atomic --no-follow-tags origin fa93d69b955518c28cd65eb01f000bad30e6ca0b:refs/heads/release refs/tags/v0.1.5:refs/tags/v0.1.5` 发布，`git fetch --no-tags origin refs/heads/release:refs/heads/release` 快进本地 release。
+- 推送时 GitHub 提示 12 条 Dependabot 告警。按清单文件查询 `gh api repos/anyway2019/FitBox/dependabot/alerts`，均来自历史前端 `package.json`，其中 Vite 有 1 条严重和 2 条高危。此次未改历史项目。
 
-## 3. 当前唯一活动任务：提交、推送并发布 FitBox v0.1.5
+- [FitBox v0.1.5](https://github.com/anyway2019/FitBox/releases/tag/v0.1.5) 已于 2027-01-01 04:52:09 UTC（本机 12:52:09）正式发布，标记为最新版本。版本提交、release 分支和标签均保留在 `fa93d69`，发版后只在 main 追加本次交接记录。
+
+## 3. 当前唯一活动任务：FitBox v0.1.5 已发布并验收，等待新指令
 
 用户指定的裁剪预览、另存与导出已实现并验证，证据见 §2.18、§7.5。M0.5 以产品方案 §9 和 §2.11–2.15 的已实现范围为起点。
 
@@ -460,11 +464,11 @@ cargo run -p fitbox-core --example make_smoke -- target\fitbox-smoke
 
 ### 3.3 下一步执行顺序
 
-从 main 的 `7fb1b67` 发布本轮 M0.5 版本。核对测试和构建，提交并推送 main，再将该提交推送至 release 和 v0.1.5 标签，验证自动发布结果。验收记录只推送到 main，避免再次触发发布。
+本轮推送和发布已完成，详见 §2.23、§7.10。后续推送 release 会触发新一轮打包，发版前先核对 Cargo 版本、锁文件及 CHANGELOG。
 
 1. M0.5 实现与离线验收见 §2.22、§7.9。桌面重启后的默认公式、活动库恢复、导入标题及稀疏 Strava 数据的界面仍待复核。
 2. 在线导入已接入桌面。真实账号授权、权限和响应仍待联调，凭据只在客户端输入，不要写入交接或仓库。
-3. 发布过程记录在 §2.23、§7.10，历史交付物保留。
+3. 上述待验证事项留待后续指令。再次提交、推送、创建 Release、处理历史前端依赖或清理交付物须按用户新指令执行。
 
 ---
 
@@ -683,6 +687,9 @@ cargo run -p fitbox-core --example make_smoke
 
 - [x] PowerShell 加载 `. .\scripts\vsenv.ps1`，`cargo metadata --locked --offline --no-deps --format-version 1` 显示三个包均为 0.1.5。首次格式检查发现 `views.rs` 中两处布局代码需重新格式化，执行 `cargo fmt --all` 后 `cargo fmt --all -- --check`、`cargo check --workspace --locked --offline`、`cargo test --workspace --locked --offline --quiet`（88 项）和 `git diff --check` 通过。
 - [x] 本地 `cargo-clippy.exe clippy --workspace --all-targets --locked --offline --message-format short` 成功，仍有 Core 10 条、App 12 条既有警告。隔离目录 `target\release-check-015-0101-123441` 中执行 `scripts/release-info.ps1`，确认提取本版 CHANGELOG、标签 v0.1.5、prerelease=false。
+- [x] `cargo build --release --locked --offline -p fitbox-app -p fitbox-cli` 成功，Windows ProductVersion、FileVersion 均为 0.1.5。使用 Release CLI 的 `--format report --fields docs/examples/fields.json --field 'kw[kW]=power/1000'` 处理 3 份样本，得到 6180 条记录、每份 4 个字段。CSV 行数、JSON 和 Markdown 文件核验通过，原始文件哈希未变，输出见 `target\fitbox-smoke\release-v015-0101-123755`。
+- [x] 用发布脚本复核附注标签与提交一致，`git ls-remote` 确认推送后的 main、release 和 v0.1.5 解引用后均为 `fa93d69`。`gh run view 53089421969` 确认 [Release packages](https://github.com/anyway2019/FitBox/actions/runs/53089421969) 由 release 分支的 push 触发。
+- [x] `gh run view 53089421969` 返回 completed / success，version、windows、linux、macos、release 五个作业均成功。`gh release view v0.1.5`、`gh api repos/anyway2019/FitBox/releases/tags/v0.1.5` 和最新版本接口确认正式版指向 `fa93d69`，正文与 0.1.5 的 CHANGELOG 对应段落一致。5 个文件均为 uploaded，大小大于 0 且均有 SHA-256 摘要，包含 Windows x86_64 安装程序和便携 ZIP、macOS arm64 DMG、Linux x86_64 tar.gz 和 amd64 DEB。未逐包安装测试。
 
 ## 8. 长时间任务 / 多次上下文压缩的防丢失方案
 
